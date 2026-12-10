@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test",
+    "e2e": "vite build && playwright test",
     "preview": "vite preview"
   },
   "dependencies": {

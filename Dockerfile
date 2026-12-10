@@ -7,7 +7,8 @@ WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
-RUN npm run build
+# Type-check the application (e2e tests are not part of the image) and bundle it.
+RUN npx tsc -p tsconfig.app.json --noEmit && npx vite build
 
 # --- 2. Python application ------------------------------------------------------
 FROM python:3.13-slim AS app

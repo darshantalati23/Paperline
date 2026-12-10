@@ -33,3 +33,4 @@ Thumbs.db
 # Local dev server logs
 backend/runserver.log
 frontend/vite.log
+backend/media-e2e/
