@@ -19,7 +19,7 @@ resume without reconstructing context. Architecture and contracts:
 | 9 | Frontend: admin operations (presets, imports, monitor, results) | done |
 | 10 | Frontend: student portal (catalogue, intro, receipt, results, review) | done |
 | 11 | Demo seed, Docker, deployment config, README | done |
-| 12 | Playwright end-to-end + viewport review | in progress |
+| 12 | Playwright end-to-end + viewport review | done |
 
 ## Module ownership map
 
@@ -41,11 +41,35 @@ resume without reconstructing context. Architecture and contracts:
 * Time decisions go through `apps.common.clock.now()` (tests and the demo seed move time).
 * Development ports: PostgreSQL 5444, Django 8011, Vite 5173, e2e Django 8012, Docker app 8010 (5433/8000 were taken by another local project).
 
-## Verification record
+## Verification record (final, 2026-12-10)
 
-| Date | Check | Result |
+| Check | Command | Result |
 |---|---|---|
-| 2026-12-10 | `pytest` (all backend apps, isolated DB) | 406 passed |
-| 2026-12-10 | Independent leak probe (fresh student: catalogue, pre-start, console state) | no answer keys, solutions, grading params or solution-image ids; solution image → 404 |
-| 2026-12-10 | Console unit tests (`vitest`) | 33 passed |
-| 2026-12-10 | `docker compose build app` + `up` (DEBUG off, gunicorn, WhiteNoise) | image builds; `/api/health` ok; SPA + hashed bundle 200; CSRF login and student catalogue work on :8010 |
+| Backend unit + API tests | `pytest` (isolated DB) | **406 passed** |
+| Migrations up to date | `manage.py makemigrations --check` | no changes |
+| Deployment checks | `manage.py check --deploy` with production env | only optional HSTS subdomain/preload advisories |
+| Frontend type-check | `npx tsc -b --noEmit` | clean |
+| Frontend unit tests | `npx vitest run` | **33 passed** (5 files) |
+| Production build | `npx vite build` | succeeds |
+| End-to-end (Edge, fresh DB, built SPA served by Django) | `npx playwright test` | **26 passed**: workflow (11), security (5), integrity (1), timing (3), viewports (3 sizes × 20+ screens) |
+| Independent leak probe | fresh student: catalogue, pre-start, console state | no answer keys, solutions, grading params or solution-image ids; solution image → 404 |
+| Docker | `docker compose build app` + `up` | image builds; DEBUG off, gunicorn, WhiteNoise; health, SPA, CSRF login and catalogue verified on :8010 |
+
+## Known limitations
+
+* Browser telemetry (tab switches) is not tamper-proof; it is a deterrent and audit aid only (`docs/INTEGRITY.md`).
+* One attempt per student per exam; no re-attempts or accommodations (extra time) yet.
+* Concurrency is protected by row locks and revisions, but simultaneous-request races are not load-tested.
+* Unused import staging directories for valid-but-never-committed jobs are not swept automatically.
+* Asset files written during a failed import transaction could be orphaned (validation runs first, so unlikely).
+* Monitor uses polling (5 s); there are no push updates.
+* Admin preview ignores sectional time windows (finishing a section simply advances).
+* Uploaded images need an S3-compatible private bucket on hosts with ephemeral disks (documented, not exercised).
+* Not exercised in a browser: pointer drag-and-drop (keyboard and button reordering are), auto-submit triggered exactly at a sectional window boundary, calculator memory keys.
+
+## Deferred (by design for v1)
+
+Psychometrics (item difficulty/discrimination), behavioural classifications, detailed timeline replay,
+advanced regrading, predictions, institutions/batches/eligibility, payments, invitations, proctoring
+media, WebSockets, background job queues. Snapshots, question revisions and append-only events are kept
+so these can be added later.

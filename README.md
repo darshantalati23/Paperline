@@ -67,7 +67,11 @@ Open http://127.0.0.1:5173 (Vite proxies `/api` to Django on port 8011).
 | Student | `asha` | `paperline-student` |
 | Student | `rohan` | `paperline-student` |
 
-Demo papers (titles end with "(demo)") are original content written for Paperline.
+Demo papers (titles end with "(demo)") are original content written for Paperline:
+a mixed-type practice paper (every response type, a shared passage, figures, partial
+credit), a CAT-style paper with timed sequential sections, a synchronised-start paper
+scheduled for the next day, and a closed paper both students have already taken with
+scores and solutions released.
 
 Create a real administrator instead with:
 
@@ -76,6 +80,12 @@ cd backend; .\.venv\Scripts\python manage.py createadmin --username <name>
 ```
 
 ## Tests and checks
+
+Last full verification (2026-12-10): backend **406 passed**, frontend type-check clean,
+**33** unit tests passed, production build OK, **26** Playwright end-to-end tests passed
+(complete admin → student → release → review workflow, security, tab-switch integrity,
+global/individual/sectional timing, and a three-viewport sweep). Details and known
+limitations: [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ```powershell
 cd backend; .\.venv\Scripts\python -m pytest
@@ -88,6 +98,11 @@ cd frontend; npm run typecheck; npm test; npm run build
 ```powershell
 cd frontend; npm run e2e
 ```
+
+End-to-end tests need the compose `db` service running; they recreate a separate
+`paperline_e2e` database, build the frontend and serve it from Django on port 8012.
+On Windows they use the installed Microsoft Edge (set `PW_CHANNEL=` to use Playwright's
+bundled Chromium after `npx playwright install chromium`).
 
 ## Documentation
 
