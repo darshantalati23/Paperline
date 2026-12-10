@@ -160,7 +160,7 @@
   .table td { padding: 8px 12px; border-bottom: 1px solid var(--color-line); vertical-align: top; }
   .table tbody tr:hover { background: rgb(36 72 63 / 0.03); }
   .table .num { text-align: right; font-variant-numeric: tabular-nums; }
-  .table-wrap { overflow-x: auto; border: 1px solid var(--color-line); border-radius: var(--radius-lg); background: var(--color-sheet); }
+  .table-wrap { position: relative; /* contains .sr-only captions so they cannot widen the page */ overflow-x: auto; border: 1px solid var(--color-line); border-radius: var(--radius-lg); background: var(--color-sheet); }
   .table-wrap .table tr:last-child td { border-bottom: 0; }
 
   /* --- Status labels (used sparingly, for genuine state only) ------------ */
