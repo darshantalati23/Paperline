@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A shared passage / data-interpretation stem. The passage text is ``passage.md``.",
+  "properties": {
+    "id": {
+      "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "title": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Title",
+      "type": "string"
+    },
+    "order": {
+      "description": "Position among siblings; unique per parent.",
+      "maximum": 100000,
+      "minimum": 0,
+      "title": "Order",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "order"
+  ],
+  "title": "GroupFile",
+  "type": "object"
+}

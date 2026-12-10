@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "PresetEntry": {
+      "additionalProperties": false,
+      "description": "A grading preset *version* shipped with the archive.\n\n``strategy`` and ``params`` are validated by ``grading.api.validate_strategy_params``.",
+      "properties": {
+        "key": {
+          "maxLength": 64,
+          "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$",
+          "title": "Key",
+          "type": "string"
+        },
+        "version": {
+          "maximum": 100000,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Description",
+          "type": "string"
+        },
+        "strategy": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Strategy",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        }
+      },
+      "required": [
+        "key",
+        "version",
+        "name",
+        "strategy",
+        "params"
+      ],
+      "title": "PresetEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "presets": {
+      "items": {
+        "$ref": "#/$defs/PresetEntry"
+      },
+      "maxItems": 200,
+      "title": "Presets",
+      "type": "array"
+    }
+  },
+  "required": [
+    "presets"
+  ],
+  "title": "PresetsFile",
+  "type": "object"
+}

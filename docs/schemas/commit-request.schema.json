@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "NodeDecision": {
+      "additionalProperties": false,
+      "description": "What to do with an archive section / subsection when merging.\n\n``create``   - create it as a new section (or subsection under the mapped parent);\n``existing`` - place its questions in the existing node ``node_id`` of the target exam;\n``skip``     - do not import it or anything inside it.",
+      "properties": {
+        "action": {
+          "default": "create",
+          "enum": [
+            "create",
+            "existing",
+            "skip"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Node Id"
+        }
+      },
+      "title": "NodeDecision",
+      "type": "object"
+    },
+    "PlacementDecision": {
+      "additionalProperties": false,
+      "description": "Per question (or whole passage group) override of the container's decision.\n\n``position`` is the 0-based index among the *existing* items of the target\nnode before the import; omitted means \"append\". Archive order is kept\namong items that share a position.",
+      "properties": {
+        "action": {
+          "default": "default",
+          "enum": [
+            "default",
+            "existing",
+            "skip"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Node Id"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Position"
+        }
+      },
+      "title": "PlacementDecision",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "mode": {
+      "enum": [
+        "new_exam",
+        "merge"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "target_exam_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Required for mode 'merge' (a draft exam).",
+      "title": "Target Exam Id"
+    },
+    "title": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional title override for mode 'new_exam'.",
+      "title": "Title"
+    },
+    "preset_resolutions": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "For each conflicting preset 'key@version': 'use_existing' or 'import_as:<new-key>'.",
+      "title": "Preset Resolutions",
+      "type": "object"
+    },
+    "duplicates": {
+      "additionalProperties": {
+        "enum": [
+          "skip",
+          "copy",
+          "use_existing"
+        ],
+        "type": "string"
+      },
+      "description": "For each archive question id that already exists in the bank (same external_id).",
+      "title": "Duplicates",
+      "type": "object"
+    },
+    "nodes": {
+      "additionalProperties": {
+        "$ref": "#/$defs/NodeDecision"
+      },
+      "description": "Merge mode: archive node id -> decision.",
+      "title": "Nodes",
+      "type": "object"
+    },
+    "placements": {
+      "additionalProperties": {
+        "$ref": "#/$defs/PlacementDecision"
+      },
+      "description": "Merge mode: archive question or group id -> placement override.",
+      "title": "Placements",
+      "type": "object"
+    }
+  },
+  "required": [
+    "mode"
+  ],
+  "title": "CommitRequest",
+  "type": "object"
+}

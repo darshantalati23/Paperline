@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ExamPolicies": {
+      "additionalProperties": false,
+      "properties": {
+        "navigation": {
+          "$ref": "#/$defs/NavigationPolicy",
+          "default": {
+            "mode": "free",
+            "lock_on_commit": false
+          }
+        },
+        "shuffle": {
+          "$ref": "#/$defs/ShufflePolicy",
+          "default": {
+            "sections": false,
+            "subsections": false,
+            "questions": false,
+            "options": false
+          }
+        },
+        "integrity": {
+          "$ref": "#/$defs/IntegrityPolicy",
+          "default": {
+            "tab_switch_limit": 3,
+            "on_exceed": "log",
+            "debounce_ms": 1500
+          }
+        },
+        "warnings": {
+          "$ref": "#/$defs/WarningPolicy",
+          "default": {
+            "halfway": true,
+            "final_minutes": 5
+          }
+        },
+        "calculator": {
+          "default": "none",
+          "enum": [
+            "none",
+            "basic",
+            "scientific"
+          ],
+          "title": "Calculator",
+          "type": "string"
+        }
+      },
+      "title": "ExamPolicies",
+      "type": "object"
+    },
+    "IntegrityPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_switch_limit": {
+          "default": 3,
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Tab Switch Limit",
+          "type": "integer"
+        },
+        "on_exceed": {
+          "default": "log",
+          "enum": [
+            "log",
+            "auto_submit"
+          ],
+          "title": "On Exceed",
+          "type": "string"
+        },
+        "debounce_ms": {
+          "default": 1500,
+          "maximum": 60000,
+          "minimum": 0,
+          "title": "Debounce Ms",
+          "type": "integer"
+        }
+      },
+      "title": "IntegrityPolicy",
+      "type": "object"
+    },
+    "NavigationPolicy": {
+      "additionalProperties": false,
+      "description": "How a student may move through the paper (enforced by the server).",
+      "properties": {
+        "mode": {
+          "default": "free",
+          "enum": [
+            "free",
+            "sequential_sections",
+            "forward_only"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "lock_on_commit": {
+          "default": false,
+          "title": "Lock On Commit",
+          "type": "boolean"
+        }
+      },
+      "title": "NavigationPolicy",
+      "type": "object"
+    },
+    "ShufflePolicy": {
+      "additionalProperties": false,
+      "description": "Per-attempt randomisation, generated and persisted at attempt start.",
+      "properties": {
+        "sections": {
+          "default": false,
+          "title": "Sections",
+          "type": "boolean"
+        },
+        "subsections": {
+          "default": false,
+          "title": "Subsections",
+          "type": "boolean"
+        },
+        "questions": {
+          "default": false,
+          "title": "Questions",
+          "type": "boolean"
+        },
+        "options": {
+          "default": false,
+          "title": "Options",
+          "type": "boolean"
+        }
+      },
+      "title": "ShufflePolicy",
+      "type": "object"
+    },
+    "TimingSpec": {
+      "additionalProperties": false,
+      "description": "Exam timing. Semantics per mode are defined in docs/ARCHITECTURE.md section 6.\n\nIncomplete timing (for example ``window`` without dates) is accepted by the\nimport - it becomes a warning - because dates are usually set in the\nbuilder; the draft cannot be *published* until the timing is coherent.",
+      "properties": {
+        "mode": {
+          "enum": [
+            "untimed",
+            "global",
+            "window",
+            "individual"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "duration_minutes": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1440,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Minutes"
+        },
+        "opens_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO 8601 with a UTC offset.",
+          "title": "Opens At"
+        },
+        "closes_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Closes At"
+        },
+        "late_entry_minutes": {
+          "anyOf": [
+            {
+              "maximum": 1440,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Late Entry Minutes"
+        },
+        "latest_start_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latest Start At"
+        },
+        "allow_shortened_attempts": {
+          "default": false,
+          "title": "Allow Shortened Attempts",
+          "type": "boolean"
+        },
+        "sectional_timing": {
+          "default": false,
+          "title": "Sectional Timing",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "TimingSpec",
+      "type": "object"
+    },
+    "WarningPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "halfway": {
+          "default": true,
+          "title": "Halfway",
+          "type": "boolean"
+        },
+        "final_minutes": {
+          "default": 5,
+          "maximum": 60,
+          "minimum": 0,
+          "title": "Final Minutes",
+          "type": "integer"
+        }
+      },
+      "title": "WarningPolicy",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "paperline-exam",
+      "title": "Format",
+      "type": "string"
+    },
+    "format_version": {
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "title": "Format Version",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "maxLength": 5000,
+      "title": "Description",
+      "type": "string"
+    },
+    "timing": {
+      "$ref": "#/$defs/TimingSpec"
+    },
+    "policies": {
+      "$ref": "#/$defs/ExamPolicies",
+      "default": {
+        "navigation": {
+          "lock_on_commit": false,
+          "mode": "free"
+        },
+        "shuffle": {
+          "options": false,
+          "questions": false,
+          "sections": false,
+          "subsections": false
+        },
+        "integrity": {
+          "debounce_ms": 1500,
+          "on_exceed": "log",
+          "tab_switch_limit": 3
+        },
+        "warnings": {
+          "final_minutes": 5,
+          "halfway": true
+        },
+        "calculator": "none"
+      }
+    }
+  },
+  "required": [
+    "format",
+    "format_version",
+    "id",
+    "title",
+    "timing"
+  ],
+  "title": "ExamFile",
+  "type": "object"
+}

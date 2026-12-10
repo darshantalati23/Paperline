@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "order": {
+      "description": "Position among siblings; unique per parent.",
+      "maximum": 100000,
+      "minimum": 0,
+      "title": "Order",
+      "type": "integer"
+    },
+    "type": {
+      "enum": [
+        "mcq",
+        "msq",
+        "true_false",
+        "numerical",
+        "text",
+        "matching",
+        "ordering",
+        "multi_numerical"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "title": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Title",
+      "type": "string"
+    },
+    "preset": {
+      "description": "Grading preset version, e.g. 'mcq-4-1@1'.",
+      "maxLength": 80,
+      "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*@[0-9]+$",
+      "title": "Preset",
+      "type": "string"
+    },
+    "params_override": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Shallow override of the preset's params for this question.",
+      "title": "Params Override"
+    },
+    "definition": {
+      "additionalProperties": true,
+      "description": "Student-visible structure; shape depends on 'type'.",
+      "title": "Definition",
+      "type": "object"
+    },
+    "answer_key": {
+      "additionalProperties": true,
+      "description": "Typed answer key; shape depends on 'type'.",
+      "title": "Answer Key",
+      "type": "object"
+    },
+    "difficulty": {
+      "default": "",
+      "enum": [
+        "",
+        "easy",
+        "medium",
+        "hard"
+      ],
+      "title": "Difficulty",
+      "type": "string"
+    },
+    "topics": {
+      "items": {
+        "maxLength": 60,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Topics",
+      "type": "array"
+    },
+    "estimated_time_seconds": {
+      "anyOf": [
+        {
+          "maximum": 36000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Estimated Time Seconds"
+    },
+    "shuffle_options": {
+      "default": true,
+      "title": "Shuffle Options",
+      "type": "boolean"
+    },
+    "pin_position": {
+      "default": false,
+      "title": "Pin Position",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "order",
+    "type",
+    "preset",
+    "definition",
+    "answer_key"
+  ],
+  "title": "QuestionFile",
+  "type": "object"
+}
