@@ -65,6 +65,8 @@ INSTALLED_APPS = [
     "apps.integrity",
     "apps.results",
     "apps.imports",
+    "apps.analytics",
+    "apps.learning",
 ]
 
 MIDDLEWARE = [
@@ -204,6 +206,20 @@ PAPERLINE_LIMITS = {
     "TEXT_FILE_MAX_BYTES": 512 * 1024,
 }
 IMPORT_STAGING_ROOT = Path(os.environ.get("PAPERLINE_IMPORT_STAGING", BASE_DIR / "import_staging"))
+
+# Import staging goes through its own storage alias so that hosted deployments
+# can keep staged archives in the private bucket (survives restarts) while
+# local development uses a plain directory. Code must use
+# ``django.core.files.storage.storages["imports"]``, never the filesystem.
+STORAGES["imports"] = {
+    "BACKEND": "django.core.files.storage.FileSystemStorage",
+    "OPTIONS": {"location": str(IMPORT_STAGING_ROOT)},
+}
+if os.environ.get("PAPERLINE_S3_BUCKET"):
+    STORAGES["imports"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {**STORAGES["default"]["OPTIONS"], "location": "import-staging"},
+    }
 
 # --- Logging ------------------------------------------------------------------
 # Request bodies (answers, passwords) are never logged.

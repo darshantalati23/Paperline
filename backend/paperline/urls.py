@@ -33,9 +33,12 @@ urlpatterns = [
     path("api/admin/", include("apps.exams.urls_admin")),
     path("api/admin/", include("apps.attempts.urls_admin")),
     path("api/admin/", include("apps.results.urls_admin")),
+    path("api/admin/analytics/", include("apps.analytics.urls_admin")),
     # Student API
     path("api/student/", include("apps.attempts.urls_student")),
     path("api/student/", include("apps.results.urls_student")),
+    path("api/student/analytics/", include("apps.analytics.urls_student")),
+    path("api/student/learning/", include("apps.learning.urls_student")),
     # Private assets
     path("api/assets/", include("apps.questions.urls_assets")),
     # Single-page application for everything else (but never for /api/ or /static/)

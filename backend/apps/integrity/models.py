@@ -45,6 +45,20 @@ class EventKind(models.TextChoices):
     CLIENT_ONLINE = "client_online"
     INSTRUCTIONS_OPENED = "instructions_opened"
     CALCULATOR_OPENED = "calculator_opened"
+    # --- V2 (docs/V2-CONTRACTS.md) ---------------------------------------
+    HEARTBEAT = "heartbeat"  # bounded foreground presence signal (max 1 / 15 s)
+    INSTRUCTIONS_CLOSED = "instructions_closed"
+    CALCULATOR_CLOSED = "calculator_closed"
+    FOCUS_LOST = "focus_lost"
+    FOCUS_GAINED = "focus_gained"
+    FULLSCREEN_EXIT = "fullscreen_exit"
+    FULLSCREEN_ENTER = "fullscreen_enter"
+    ATTEMPT_PAUSED = "attempt_paused"
+    ATTEMPT_UNPAUSED = "attempt_unpaused"
+    DEADLINE_ADJUSTED = "deadline_adjusted"
+    SECTIONS_SELECTED = "sections_selected"
+    QUESTION_TIMER_EXPIRED = "question_timer_expired"
+    ANNOUNCEMENT_SEEN = "announcement_seen"
 
 
 # Kinds a browser may report through POST attempts/{id}/events. Everything
