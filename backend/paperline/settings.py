@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent  # .../backend
 REPO_DIR = BASE_DIR.parent
@@ -42,10 +44,29 @@ if not SECRET_KEY:
         raise RuntimeError("DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is off.")
     SECRET_KEY = "dev-only-insecure-key-do-not-use-in-production"
 
+# Exact host names only (no wildcards). In the split deployment this is the
+# *Render* host name: Vercel's external rewrite sends the destination's Host.
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],testserver")
+# Browser origins whose unsafe requests are accepted. In the split deployment
+# the browser's Origin is the Vercel site (https://<project>.vercel.app), which
+# differs from the Host Django sees, so it must be listed here.
 CSRF_TRUSTED_ORIGINS = env_list(
     "DJANGO_CSRF_TRUSTED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
 )
+if not DEBUG:
+    for _host in ALLOWED_HOSTS:
+        if "*" in _host:
+            raise ImproperlyConfigured("Wildcard DJANGO_ALLOWED_HOSTS entries are not allowed.")
+    for _origin in CSRF_TRUSTED_ORIGINS:
+        if "*" in _origin:
+            raise ImproperlyConfigured("Wildcard DJANGO_CSRF_TRUSTED_ORIGINS entries are not allowed.")
+# Only enable when Django is reached through a proxy that overwrites
+# X-Forwarded-Host (not needed for Vercel -> Render; see docs/SECURITY.md).
+USE_X_FORWARDED_HOST = env_bool("DJANGO_USE_X_FORWARDED_HOST", False)
+# How many trusted reverse proxies append to X-Forwarded-For in front of the
+# app (0 = use the socket address). Used for login and DRF throttling.
+# Render alone: 1. Vercel -> Render: 2. A wrong value only weakens throttling.
+PAPERLINE_TRUSTED_PROXIES = int(os.environ.get("PAPERLINE_TRUSTED_PROXIES", "0"))
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -70,6 +91,9 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # Outermost: adds Cache-Control / security headers to every response,
+    # including WhiteNoise's and error responses.
+    "apps.common.middleware.SecurityHeadersMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -103,13 +127,23 @@ WSGI_APPLICATION = "paperline.wsgi.application"
 
 # --- Database ---------------------------------------------------------------
 
+# DATABASE_URL: any PostgreSQL URL; for Neon use the *pooled* host and append
+# ``?sslmode=require``. Migrations may use a separate direct (non-pooled) URL,
+# see DATABASE_MIGRATION_URL in docker-entrypoint.sh.
 DATABASES = {
     "default": dj_database_url.config(
         env="DATABASE_URL",
         default="postgres://paperline:paperline-local-only@localhost:5444/paperline",
-        conn_max_age=60,
+        conn_max_age=int(os.environ.get("DB_CONN_MAX_AGE", "60")),
+        conn_health_checks=True,
     )
 }
+# PgBouncer in transaction mode (Neon's "-pooler" host) cannot use server-side
+# cursors or prepared statements.
+_db_host = urlparse(os.environ.get("DATABASE_URL", "")).hostname or ""
+if "-pooler" in _db_host or env_bool("DB_POOLED", False):
+    DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
+    DATABASES["default"].setdefault("OPTIONS", {})["prepare_threshold"] = None
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Authentication -----------------------------------------------------------
@@ -126,7 +160,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # cookie must be readable by JavaScript so the SPA can echo it in a header.
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
-SESSION_COOKIE_AGE = 60 * 60 * 12  # 12 hours: longer than any examination
+SESSION_COOKIE_AGE = int(os.environ.get("PAPERLINE_SESSION_AGE", 60 * 60 * 12))  # 12 h: longer than any examination
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = "Lax"
 
@@ -139,7 +173,40 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool("DJANGO_SSL_REDIRECT", False)
     SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "0"))
     SECURE_CONTENT_TYPE_NOSNIFF = True
-    X_FRAME_OPTIONS = "DENY"
+X_FRAME_OPTIONS = "DENY"
+SECURE_REFERRER_POLICY = "same-origin"
+
+# Content-Security-Policy for the single-page app. The Vite build has no inline
+# scripts; KaTeX and React set inline ``style`` attributes, hence
+# ``style-src 'unsafe-inline'`` (styles only, never scripts); KaTeX fonts are
+# bundled same-origin files (``data:`` allowed for tiny inlined fonts/icons).
+# docs/SECURITY.md explains each directive; vercel.json repeats this value.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+    "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()"
+
+# --- Caching (also backs login throttling and DRF throttles) -----------------
+# Default: per-process memory. Fine for one free-tier instance; with N gunicorn
+# workers each keeps its own counters (limits are effectively N times looser).
+# ``PAPERLINE_CACHE=db`` shares counters between workers through a PostgreSQL
+# cache table (create it with ``manage.py createcachetable``; the container
+# entrypoint does this automatically).
+if os.environ.get("PAPERLINE_CACHE", "locmem").strip().lower() == "db":
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "paperline_cache",
+        }
+    }
+else:
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "paperline"}}
+
+# Failed-login throttle (see apps.accounts.throttle).
+LOGIN_FAILURE_LIMIT = int(os.environ.get("PAPERLINE_LOGIN_FAILURE_LIMIT", "10"))
+LOGIN_FAILURE_WINDOW_SECONDS = int(os.environ.get("PAPERLINE_LOGIN_FAILURE_WINDOW", str(15 * 60)))
 
 # --- REST framework -----------------------------------------------------------
 
@@ -153,6 +220,14 @@ REST_FRAMEWORK = {
     ],
     "EXCEPTION_HANDLER": "apps.common.errors.exception_handler",
     "UNAUTHENTICATED_USER": "django.contrib.auth.models.AnonymousUser",
+    # Throttle scopes other modules can apply with the classes in
+    # apps.common.throttles (rates are per user, or per IP when anonymous).
+    "NUM_PROXIES": PAPERLINE_TRUSTED_PROXIES,
+    "DEFAULT_THROTTLE_RATES": {
+        "telemetry": os.environ.get("PAPERLINE_RATE_TELEMETRY", "120/min"),
+        "uploads": os.environ.get("PAPERLINE_RATE_UPLOADS", "30/min"),
+        "register": os.environ.get("PAPERLINE_RATE_REGISTER", "20/hour"),
+    },
 }
 
 # --- Internationalisation -------------------------------------------------------
@@ -178,19 +253,30 @@ STORAGES = {
 MEDIA_ROOT = Path(os.environ.get("PAPERLINE_MEDIA_ROOT", BASE_DIR / "media"))
 MEDIA_URL = "/_private-media-not-served/"  # intentionally not routed
 
-# Optional S3-compatible private bucket (e.g. Render + Cloudflare R2/Backblaze).
-# Requires `pip install django-storages[s3]`; see docs/DEPLOYMENT.md.
-if os.environ.get("PAPERLINE_S3_BUCKET"):
-    STORAGES["default"] = {
-        "BACKEND": "storages.backends.s3.S3Storage",
-        "OPTIONS": {
-            "bucket_name": os.environ["PAPERLINE_S3_BUCKET"],
-            "endpoint_url": os.environ.get("PAPERLINE_S3_ENDPOINT"),
-            "default_acl": "private",
-            "querystring_auth": True,
-            "file_overwrite": False,
-        },
+# Optional S3-compatible *private* bucket (Cloudflare R2, Backblaze B2, AWS S3).
+# Requires django-storages[s3] (requirements-s3.txt, installed in the image).
+# The bucket stays private: no ACLs are sent (R2 has none), URLs are signed
+# (SigV4) and objects are normally delivered through /api/assets/<id>.
+S3_BUCKET = os.environ.get("PAPERLINE_S3_BUCKET", "")
+if S3_BUCKET:
+    _acl = os.environ.get("PAPERLINE_S3_DEFAULT_ACL", "").strip().lower()
+    if _acl not in {"", "private"} or os.environ.get("AWS_DEFAULT_ACL", "").strip().lower() not in {"", "private"}:
+        raise ImproperlyConfigured("Public object ACLs are refused: Paperline storage must stay private.")
+    if not env_bool("AWS_QUERYSTRING_AUTH", True):
+        raise ImproperlyConfigured("AWS_QUERYSTRING_AUTH must stay on: unsigned public URLs are refused.")
+    _s3_options = {
+        "bucket_name": S3_BUCKET,
+        "endpoint_url": os.environ.get("PAPERLINE_S3_ENDPOINT") or None,
+        "region_name": os.environ.get("PAPERLINE_S3_REGION", "auto"),
+        "access_key": os.environ.get("PAPERLINE_S3_ACCESS_KEY_ID") or os.environ.get("AWS_ACCESS_KEY_ID") or None,
+        "secret_key": os.environ.get("PAPERLINE_S3_SECRET_ACCESS_KEY") or os.environ.get("AWS_SECRET_ACCESS_KEY") or None,
+        "default_acl": None,  # never send an ACL header
+        "querystring_auth": True,
+        "signature_version": "s3v4",
+        "addressing_style": os.environ.get("AWS_S3_ADDRESSING_STYLE", "path"),
+        "file_overwrite": False,
     }
+    STORAGES["default"] = {"BACKEND": "storages.backends.s3.S3Storage", "OPTIONS": _s3_options}
 
 # --- Upload / import limits (conservative, configurable) ------------------------
 
@@ -215,7 +301,7 @@ STORAGES["imports"] = {
     "BACKEND": "django.core.files.storage.FileSystemStorage",
     "OPTIONS": {"location": str(IMPORT_STAGING_ROOT)},
 }
-if os.environ.get("PAPERLINE_S3_BUCKET"):
+if S3_BUCKET:
     STORAGES["imports"] = {
         "BACKEND": "storages.backends.s3.S3Storage",
         "OPTIONS": {**STORAGES["default"]["OPTIONS"], "location": "import-staging"},

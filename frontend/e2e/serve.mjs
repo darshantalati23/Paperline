@@ -28,7 +28,7 @@ psql(`CREATE DATABASE ${db};`);
 
 const env = { ...process.env };
 execFileSync(python, ['manage.py', 'migrate', '--noinput'], { cwd: backendDir, env, stdio: 'inherit' });
-execFileSync(python, ['manage.py', 'seed_demo'], { cwd: backendDir, env, stdio: 'inherit' });
+execFileSync(python, ['manage.py', 'seed_demo', '--profile', 'local-demo'], { cwd: backendDir, env, stdio: 'inherit' });
 
 const server = spawn(python, ['manage.py', 'runserver', '127.0.0.1:8012', '--noreload'], {
   cwd: backendDir,

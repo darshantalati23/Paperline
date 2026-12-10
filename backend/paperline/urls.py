@@ -6,25 +6,24 @@ administrator-facing response schemas never mix:
     /api/student/...   student catalogue, attempts, results       (student role)
     /api/admin/...     authoring, presets, imports, monitoring     (admin role)
     /api/assets/<id>   permission-checked private image delivery
-    /api/health        liveness probe
+    /api/health        liveness probe (no dependencies)
+    /api/ready         readiness probe (database + private storage)
 
 Every other path serves the single-page application (same origin).
 """
 
 from django.contrib import admin
-from django.http import JsonResponse
 from django.urls import include, path, re_path
 
+from apps.common.views import health, ready
+
 from .spa import spa_index
-
-
-def health(request):
-    return JsonResponse({"status": "ok"})
 
 
 urlpatterns = [
     path("django-admin/", admin.site.urls),
     path("api/health", health),
+    path("api/ready", ready),
     path("api/auth/", include("apps.accounts.urls")),
     # Administrator API (each module owns distinct sub-paths)
     path("api/admin/grading/", include("apps.grading.urls")),

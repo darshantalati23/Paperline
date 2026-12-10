@@ -59,7 +59,7 @@ for (const size of SIZES) {
     // ---------------------------------------------------------------- arrange (admin API, not under test)
     const admin = await newPage();
     const adminErrors = watch(admin);
-    await login(admin, ADMIN.username, ADMIN.password);
+    await login(admin, ADMIN.email, ADMIN.password);
     const foundations = await adminExamId(admin, 'Foundations of Mechanics');
     const releasedId = await adminExamId(admin, 'Motion and forces');
     const copy = await apiCall<{ id: string; title: string }>(admin, 'POST', `/api/admin/exams/${foundations}/duplicate`);
@@ -68,7 +68,7 @@ for (const size of SIZES) {
     // ---------------------------------------------------------------- student
     const student = await newPage();
     const studentErrors = watch(student);
-    await login(student, STUDENTS[0].username, STUDENTS[0].password);
+    await login(student, STUDENTS[0].email, STUDENTS[0].password);
     await expect(student.getByRole('heading', { name: 'Examinations', level: 1 })).toBeVisible();
     await capture(student, 'catalogue', w);
 

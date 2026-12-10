@@ -17,7 +17,7 @@ import tailwindcss from '@tailwindcss/vite';
 const API_TARGET = process.env.PAPERLINE_API ?? 'http://127.0.0.1:8011';
 
 export default defineConfig(({ command }) => ({
-  base: command === 'build' ? '/static/' : '/',
+  base: command === 'build' ? process.env.VITE_BASE || '/static/' : '/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

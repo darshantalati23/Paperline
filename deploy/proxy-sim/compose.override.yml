@@ -1,0 +1,39 @@
+# Local simulation of the Vercel -> Render topology (HTTPS, host-only cookies,
+# external-rewrite semantics). Run from the repository root:
+#
+#   cd frontend && npm run build:vercel && cd ..
+#   docker compose -p paperline-sim -f docker-compose.yml -f deploy/proxy-sim/compose.override.yml up -d --build
+#   node deploy/proxy-sim/smoke.mjs
+#   docker compose -p paperline-sim -f docker-compose.yml -f deploy/proxy-sim/compose.override.yml down -v
+#
+# A separate project name (-p) gives the simulation its own database volume and
+# leaves the normal local stack (host port 5444) untouched. It is NOT proof that
+# Vercel/Render/Neon behave the same: repeat the smoke test in the real cloud.
+services:
+  db:
+    ports: !reset []
+  app:
+    ports: !reset []
+    environment:
+      # Vercel's rewrite sends the destination host ("app" here, the Render host there).
+      DJANGO_ALLOWED_HOSTS: app,localhost
+      # The browser's Origin is the "Vercel" site; Host differs, so it is trusted explicitly.
+      DJANGO_CSRF_TRUSTED_ORIGINS: https://localhost:8443
+      DJANGO_SECURE_COOKIES: "1"
+      PAPERLINE_TRUSTED_PROXIES: "1"
+      PAPERLINE_CACHE: db
+      SEED_DEMO: "1"
+      PAPERLINE_DEMO_PROFILE: local-demo
+  edge:
+    image: caddy:2-alpine
+    depends_on:
+      - app
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./deploy/proxy-sim/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frontend/dist-vercel:/srv:ro
+      - caddy_data:/data
+
+volumes:
+  caddy_data:

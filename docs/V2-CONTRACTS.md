@@ -38,6 +38,12 @@ marks are exact strings. Errors use the uniform error shape.
   Refused when `DEBUG` is off unless the explicit local profile flag is given;
   legacy `setter/asha/rohan` are migrated to `admin@/a@/b@` (attempts kept).
 
+Implemented deviations/additions (platform module): duplicate registration
+email → `400 email_taken`; login lockout after 10 failures per IP+email in
+15 minutes → `429 too_many_attempts`; `GET /api/ready` (database + storage
+readiness, 503 on failure); `PAPERLINE_TRUSTED_PROXIES` controls how many
+proxy hops are trusted for client IPs (`2` behind Vercel → Render).
+
 ## 2. Exam policies v2 (`apps/exams/policies.py`)
 
 New keys (all optional; defaults reproduce V1 behaviour exactly):

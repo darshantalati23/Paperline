@@ -16,9 +16,10 @@ export const E2E_ENV: Record<string, string> = {
   PYTHONIOENCODING: 'utf-8',
 };
 
-/** Demonstration accounts created by `manage.py seed_demo`. */
-export const ADMIN = { username: 'setter', password: 'paperline-admin' };
+/** Demonstration accounts created by `manage.py seed_demo --profile local-demo` (password 1234). */
+export const ADMIN = { email: 'admin@paperline.com', password: '1234', name: 'Demo Administrator' };
 export const STUDENTS = [
-  { username: 'asha', password: 'paperline-student', name: 'Asha Verma (demo)' },
-  { username: 'rohan', password: 'paperline-student', name: 'Rohan Iyer (demo)' },
+  { email: 'a@paperline.com', password: '1234', name: 'Student A' },
+  { email: 'b@paperline.com', password: '1234', name: 'Student B' },
+  { email: 'c@paperline.com', password: '1234', name: 'Student C' },
 ];

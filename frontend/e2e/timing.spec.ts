@@ -18,7 +18,7 @@ import {
 
 test('global synchronised exam: start window, shared deadline and auto-submit at expiry', async ({ browser }) => {
   const admin = await (await browser.newContext()).newPage();
-  await login(admin, ADMIN.username, ADMIN.password);
+  await login(admin, ADMIN.email, ADMIN.password);
   const opensAt = isoFromNow(6);
   const examId = await createPublishedExam(admin, {
     title: uniqueName('E2E global'),
@@ -26,7 +26,7 @@ test('global synchronised exam: start window, shared deadline and auto-submit at
   });
 
   const student = await (await browser.newContext()).newPage();
-  await login(student, STUDENTS[0].username, STUDENTS[0].password);
+  await login(student, STUDENTS[0].email, STUDENTS[0].password);
 
   // Before the synchronised start the server refuses.
   await expect(startAttempt(student, examId)).rejects.toThrow(/not_open_yet/);
@@ -62,13 +62,13 @@ test('global synchronised exam: start window, shared deadline and auto-submit at
 
 test('individual countdown: deadline is start + duration and survives a refresh', async ({ browser }) => {
   const admin = await (await browser.newContext()).newPage();
-  await login(admin, ADMIN.username, ADMIN.password);
+  await login(admin, ADMIN.email, ADMIN.password);
   const examId = await createPublishedExam(admin, {
     title: uniqueName('E2E individual'),
     settings: { timing_mode: 'individual', duration_seconds: 300, opens_at: isoFromNow(-60), latest_start_at: isoFromNow(3600) },
   });
   const student = await (await browser.newContext()).newPage();
-  await login(student, STUDENTS[1].username, STUDENTS[1].password);
+  await login(student, STUDENTS[1].email, STUDENTS[1].password);
   const before = Date.now();
   const { attemptId, token } = await startAttempt(student, examId);
   const clock = await apiCall<{ deadline_at: string }>(student, 'GET', `/api/student/attempts/${attemptId}/clock`);
@@ -89,9 +89,9 @@ test('individual countdown: deadline is start + duration and survives a refresh'
 
 test('sectional examination: only the active section is open; finishing early waits for the next window', async ({ browser }) => {
   const student = await (await browser.newContext()).newPage();
-  await login(student, STUDENTS[0].username, STUDENTS[0].password);
+  await login(student, STUDENTS[0].email, STUDENTS[0].password);
   const admin = await (await browser.newContext()).newPage();
-  await login(admin, ADMIN.username, ADMIN.password);
+  await login(admin, ADMIN.email, ADMIN.password);
   const examId = await adminExamId(admin, 'Quantitative Aptitude');
 
   const { attemptId, token } = await startAttempt(student, examId);

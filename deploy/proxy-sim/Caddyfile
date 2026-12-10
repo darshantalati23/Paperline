@@ -1,0 +1,35 @@
+# "Vercel" stand-in: static build at /, /api/* proxied to the app container.
+{
+	# Caddy's internal CA signs the localhost certificate (see README of this folder).
+	local_certs
+	auto_https disable_redirects
+}
+
+https://localhost:8443 {
+	tls internal
+
+	# Same headers vercel.json sets for the SPA (keep in sync).
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Frame-Options DENY
+	}
+
+	# Rule order mirrors vercel.json: the external /api rewrite comes first,
+	# the SPA fallback last.
+	handle /api/* {
+		# Like a Vercel external rewrite the upstream sees its own Host; the
+		# original host travels in X-Forwarded-Host. The /api prefix is kept.
+		reverse_proxy app:8000 {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

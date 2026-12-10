@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { api } from '@/lib/api';
+import { clearLocalAttemptData, syncLocalDataOwner } from '@/lib/localData';
 import type { Role, User } from '@/lib/types';
 import { Loading } from '@/components/ui';
 
@@ -13,8 +14,8 @@ import { Loading } from '@/components/ui';
 interface AuthState {
   user: User | null;
   ready: boolean;
-  login: (username: string, password: string) => Promise<User>;
-  register: (data: { username: string; password: string; display_name?: string; email?: string }) => Promise<User>;
+  login: (email: string, password: string) => Promise<User>;
+  register: (data: { email: string; password: string; display_name?: string }) => Promise<User>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -28,6 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const data = await api.get<{ user: User | null }>('/api/auth/me');
+      syncLocalDataOwner(data.user ? data.user.id : null);
       setUser(data.user);
     } catch {
       setUser(null);
@@ -45,13 +47,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       ready,
       refresh,
-      async login(username, password) {
-        const u = await api.post<User>('/api/auth/login', { username, password });
+      async login(email, password) {
+        const u = await api.post<User>('/api/auth/login', { email, password });
+        syncLocalDataOwner(u.id); // a different person signing in must not inherit local attempt data
         setUser(u);
         return u;
       },
       async register(data) {
         const u = await api.post<User>('/api/auth/register', data);
+        syncLocalDataOwner(u.id);
         setUser(u);
         return u;
       },
@@ -59,6 +63,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           await api.post('/api/auth/logout');
         } finally {
+          clearLocalAttemptData();
+          syncLocalDataOwner(null);
           setUser(null);
         }
       },

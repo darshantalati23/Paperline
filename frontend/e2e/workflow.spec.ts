@@ -43,7 +43,7 @@ test.describe.serial('complete workflow', () => {
   const box = (name: string) => editor().getByRole('textbox', { name, exact: true });
 
   test('admin creates an examination from "New examination"', async () => {
-    await login(admin, ADMIN.username, ADMIN.password);
+    await login(admin, ADMIN.email, ADMIN.password);
     await expect(admin.getByRole('heading', { name: 'Examinations', level: 1 })).toBeVisible();
     await admin.getByRole('button', { name: 'New examination' }).click();
     await admin.getByLabel('Title').fill(TITLE);
@@ -270,8 +270,8 @@ test.describe.serial('complete workflow', () => {
     return answered;
   }
 
-  async function startAs(page: Page, user: { username: string; password: string }) {
-    await login(page, user.username, user.password);
+  async function startAs(page: Page, user: { email: string; password: string }) {
+    await login(page, user.email, user.password);
     await expect(page.getByRole('heading', { name: 'Examinations', level: 1 })).toBeVisible();
     const available = page.getByRole('region', { name: /Available now/ });
     await expect(available.getByRole('link', { name: TITLE, exact: true })).toBeVisible();
@@ -349,8 +349,8 @@ test.describe.serial('complete workflow', () => {
     await expect(stats.locator('div', { hasText: 'Submitted' }).first()).toContainText('2');
     await expect(stats.locator('div', { hasText: 'In progress' }).first()).toContainText('0');
     const rows = admin.getByRole('table', { name: 'Attempts' });
-    await expect(rows.getByRole('row', { name: /Asha Verma \(demo\)/ })).toBeVisible();
-    await expect(rows.getByRole('row', { name: /Rohan Iyer \(demo\)/ })).toBeVisible();
+    await expect(rows.getByRole('row', { name: /Student A/ })).toBeVisible();
+    await expect(rows.getByRole('row', { name: /Student B/ })).toBeVisible();
 
     await admin.getByRole('button', { name: 'Close examination' }).click();
     await admin.getByRole('dialog', { name: 'Close the examination?' }).getByRole('button', { name: 'Close examination' }).click();
@@ -371,8 +371,8 @@ test.describe.serial('complete workflow', () => {
     // Hand computation from the marking scheme at the top of this file:
     //   asha  = Beta +2, Prime {2,3} = the full correct set +4, Gravity 9.8 +4, 13 blanks 0  -> 10
     //   rohan = Beta wrong -0.5, Prime {2,4} contains a wrong option -2, Gravity 5 wrong 0   -> -2.5
-    await expect(table.getByRole('row', { name: /Asha Verma/ })).toContainText(/\b10\b/);
-    await expect(table.getByRole('row', { name: /Rohan Iyer/ })).toContainText('−2.5');
+    await expect(table.getByRole('row', { name: /Student A/ })).toContainText(/\b10\b/);
+    await expect(table.getByRole('row', { name: /Student B/ })).toContainText('−2.5');
 
     const href = await admin.getByRole('link', { name: 'Export CSV' }).getAttribute('href');
     expect(href).toBeTruthy();
@@ -380,13 +380,13 @@ test.describe.serial('complete workflow', () => {
     expect(csv.status()).toBe(200);
     expect(csv.headers()['content-type']).toContain('text/csv');
     const body = await csv.text();
-    expect(body).toContain('asha');
-    expect(body).toContain('rohan');
+    expect(body).toContain('a@paperline.com');
+    expect(body).toContain('b@paperline.com');
   });
 
   test('student asha sees her result (score, rank, cohort) and the review with key and solution', async ({ browser }) => {
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
-    await login(page, STUDENTS[0].username, STUDENTS[0].password);
+    await login(page, STUDENTS[0].email, STUDENTS[0].password);
     await page.getByRole('link', { name: `View result for ${TITLE}` }).click();
     await expect(page.getByRole('heading', { name: TITLE, level: 1 })).toBeVisible();
 
