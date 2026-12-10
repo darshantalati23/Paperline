@@ -8,10 +8,12 @@ keys, solutions and grading parameters cannot leak from here.
 from __future__ import annotations
 
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 
+from apps.exams.policies import effective_policy
 from apps.exams.snapshot import build_paper, student_view
 
+from . import delivery
 from . import navigation as nav_rules
 from .models import Attempt, AttemptStatus
 
@@ -30,7 +32,50 @@ def attempt_block(attempt: Attempt) -> dict:
         "submit_reason": attempt.submit_reason,
         "receipt_code": attempt.receipt_code,
         "violation_count": attempt.violation_count,
+        "number": attempt.number,
+        "extra_seconds": attempt.extra_seconds,
+        "paused": attempt.paused_at is not None,
+        "paused_at": _iso(attempt.paused_at),
+        "paused_total_seconds": attempt.paused_total_seconds,
     }
+
+
+def clock_now(attempt: Attempt, now: datetime) -> datetime:
+    """The attempt's own clock: frozen at the instant of an exceptional pause."""
+    return attempt.paused_at or now
+
+
+def warning_milestones(attempt: Attempt, policies: dict) -> list[dict]:
+    """Warnings the console should raise, as absolute instants (halfway, final minutes, extra milestones)."""
+    deadline = attempt.deadline_at
+    if deadline is None:
+        return []
+    w = policies.get("warnings") or {}
+    found: dict[str, dict] = {}
+
+    def add(kind: str, at: datetime, minutes: float) -> None:
+        if at > attempt.started_at:
+            found.setdefault(at.isoformat(), {"kind": kind, "at": at.isoformat(), "minutes_remaining": round(minutes, 2)})
+
+    if w.get("halfway", True):
+        half = (deadline - attempt.started_at) / 2
+        add("halfway", attempt.started_at + half, half.total_seconds() / 60)
+    final = w.get("final_minutes", 5)
+    if final:
+        add("final", deadline - timedelta(minutes=final), final)
+        if final > 1:
+            add("final_minute", deadline - timedelta(minutes=1), 1)
+    for minutes in w.get("milestones_minutes", []):
+        add("milestone", deadline - timedelta(minutes=minutes), minutes)
+    return sorted(found.values(), key=lambda m: m["at"])
+
+
+def _node_policy_block(policies: dict, section_settings: dict, sub_settings: dict | None, answered: int | None) -> dict:
+    eff = effective_policy(policies, section_settings, sub_settings).as_dict()
+    own = (sub_settings if sub_settings is not None else section_settings) or {}
+    limit = own.get("response_limit")
+    eff["response_limit"] = {**limit, "answered": answered} if limit else None
+    return eff
 
 
 def _withhold(question: dict) -> dict:
@@ -57,13 +102,24 @@ def build_console_state(attempt: Attempt, session_header: str | None, now: datet
     paper = build_paper(view, attempt.ordering)
     ctx = nav_rules.build_context(attempt, snapshot)
     submitted = attempt.status == AttemptStatus.SUBMITTED
-    states = {sid: "finished" for sid in ctx.section_ids} if submitted else nav_rules.section_states(ctx, now)
+    clock = clock_now(attempt, now)
+    states = {sid: "finished" for sid in ctx.section_ids} if submitted else nav_rules.section_states(ctx, clock)
+    rows = {r.question_key: r for r in attempt.responses.all()}
+    keys_by_node = delivery.node_keys(attempt.ordering)
+
+    def answered_in(node_id: str) -> int:
+        return sum(1 for k in keys_by_node.get(node_id, []) if rows.get(k) is not None and rows[k].payload is not None)
 
     for section in paper["sections"]:
         sid = section["id"]
         window = ctx.windows.get(sid)
         section["window"] = {"starts_at": window[0].isoformat(), "ends_at": window[1].isoformat()} if window else None
         section["state"] = states[sid]
+        s_settings = ctx.section_settings.get(sid) or {}
+        section["choice"] = bool(ctx.choice and sid in ctx.choice["section_ids"])
+        section["policy"] = _node_policy_block(snapshot["policies"], s_settings, None, answered_in(sid))
+        for sub in section["subsections"]:
+            sub["policy"] = _node_policy_block(snapshot["policies"], s_settings, ctx.sub_settings.get(sub["id"]) or {}, answered_in(sub["id"]))
 
     # Sectional timing: the content of a section that has not opened yet is not sent
     # (the student must not preview later sections). The console refetches the
@@ -79,7 +135,6 @@ def build_console_state(attempt: Attempt, session_header: str | None, now: datet
                     kept_groups.add(q["group_id"])
             paper["groups"] = {gid: g for gid, g in paper["groups"].items() if gid in kept_groups}
 
-    rows = {r.question_key: r for r in attempt.responses.all()}
     responses = {}
     for key in paper["sequence"]:
         r = rows.get(key)
@@ -91,12 +146,32 @@ def build_console_state(attempt: Attempt, session_header: str | None, now: datet
             "revision": r.revision if r else 0,
         }
 
-    nav = nav_rules.nav_view(ctx, now)
+    nav = nav_rules.nav_view(ctx, clock)
     if submitted:
         nav["accessible_question_keys"] = []
         nav["current_question"] = None
+    nav["read_only_question_keys"] = [k for k in paper["sequence"] if nav_rules.is_read_only(ctx, k)] if not submitted else []
     integrity = dict(snapshot["policies"]["integrity"])
     integrity["violation_count"] = attempt.violation_count
+    timers = {}
+    for key in paper["sequence"]:
+        state = nav_rules.timer_state(ctx, key, clock)
+        if state:
+            timers[key] = state
+    response_limits = [
+        {"node_id": nid, "count": own["response_limit"]["count"], "mode": own["response_limit"]["mode"], "answered": answered_in(nid)}
+        for nid, own in [*ctx.section_settings.items(), *ctx.sub_settings.items()]
+        if own.get("response_limit") and nid in keys_by_node
+    ]
+    choice = None
+    if ctx.choice:
+        titles = {s["id"]: s["title"] for s in snapshot["sections"]}
+        choice = {
+            "choose": ctx.choice["choose"],
+            "sections": [{"id": sid, "title": titles.get(sid, "")} for sid in ctx.choice["section_ids"]],
+            "selected": delivery.selected_sections(attempt) or None,
+            "pending": not (ctx.selected) and not submitted,
+        }
     return {
         "server_now": now.isoformat(),
         "attempt": attempt_block(attempt),
@@ -112,6 +187,10 @@ def build_console_state(attempt: Attempt, session_header: str | None, now: datet
         "nav": nav,
         "session": {"is_current": bool(session_header) and secrets.compare_digest(session_header, attempt.session_token)},
         "integrity": integrity,
+        "question_timers": timers,
+        "response_limits": response_limits,
+        "choice": choice,
+        "warnings": {**snapshot["policies"]["warnings"], "milestones": warning_milestones(attempt, snapshot["policies"])},
     }
 
 
@@ -119,12 +198,16 @@ def build_clock(attempt: Attempt, now: datetime) -> dict:
     snapshot = attempt.exam_version.snapshot
     ctx = nav_rules.build_context(attempt, snapshot)
     submitted = attempt.status == AttemptStatus.SUBMITTED
-    states = {sid: "finished" for sid in ctx.section_ids} if submitted else nav_rules.section_states(ctx, now)
+    clock = clock_now(attempt, now)
+    states = {sid: "finished" for sid in ctx.section_ids} if submitted else nav_rules.section_states(ctx, clock)
     return {
         "server_now": now.isoformat(),
         "deadline_at": _iso(attempt.deadline_at),
         "status": attempt.status,
         "section_windows": attempt.section_windows,
-        "current_section_id": None if submitted else nav_rules.active_section_id(ctx, now),
+        "current_section_id": None if submitted else nav_rules.active_section_id(ctx, clock),
         "section_states": states,
+        "paused": attempt.paused_at is not None,
+        "paused_at": _iso(attempt.paused_at),
+        "extra_seconds": attempt.extra_seconds,
     }

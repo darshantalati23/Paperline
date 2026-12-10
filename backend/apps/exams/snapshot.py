@@ -24,7 +24,7 @@ from apps.grading.numbers import fraction_to_str, parse_number
 from apps.questions.services import resolved_grading
 
 from .models import Exam, NodeKind
-from .policies import normalise_policies
+from .policies import normalise_policies, safe_node_policies
 from .timing_rules import config_from_exam, derive_schedule
 
 SNAPSHOT_SCHEMA = "paperline.exam-snapshot.v1"
@@ -60,6 +60,7 @@ def _question_entry(item, strict: bool) -> dict:
         "estimated_time_seconds": q.estimated_time_seconds,
         "shuffle_options": q.shuffle_options,
         "pin_position": item.pin_position,
+        "variant_key": item.variant_key or "",
         "group_id": str(q.group_id) if q.group_id else None,
     }
     if strategy is not None:
@@ -110,7 +111,7 @@ def build_snapshot(exam: Exam, *, strict: bool = True) -> dict:
                     "id": str(sub.id),
                     "title": sub.title,
                     "instructions_md": sub.instructions_md,
-                    "settings": sub.settings or {},
+                    "settings": safe_node_policies(sub.settings),
                     "items": [str(i.question_id) for i in sub_items],
                 }
             )
@@ -124,7 +125,7 @@ def build_snapshot(exam: Exam, *, strict: bool = True) -> dict:
                 "title": section.title,
                 "instructions_md": section.instructions_md,
                 "duration_seconds": section.duration_seconds,
-                "settings": section.settings or {},
+                "settings": safe_node_policies(section.settings),
                 "items": [str(i.question_id) for i in sec_items],
                 "subsections": sub_entries,
             }
@@ -170,6 +171,7 @@ def build_snapshot(exam: Exam, *, strict: bool = True) -> dict:
             "latest_start_at": _iso(exam.latest_start_at),
             "allow_shortened_attempts": exam.allow_shortened_attempts,
             "sectional_timing": exam.sectional_timing,
+            "hard_close": exam.hard_close,
             **derive_schedule(cfg),
         },
         "policies": normalise_policies(exam.policies),
@@ -179,6 +181,13 @@ def build_snapshot(exam: Exam, *, strict: bool = True) -> dict:
         "asset_index": asset_index,
         "totals": {"question_count": len(questions), "max_score": fraction_to_str(total)},
     }
+    # What one attempt delivers after pools, variants, optional questions and
+    # choice sections (equal for every attempt when marks are fair).
+    from apps.attempts.delivery import snapshot_delivery_summary
+
+    delivered = snapshot_delivery_summary(snapshot)
+    snapshot["totals"]["delivered_question_count"] = delivered["question_count"]
+    snapshot["totals"]["delivered_max_score"] = delivered["max_score"]
     return snapshot
 
 

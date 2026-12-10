@@ -188,17 +188,30 @@ Arithmetic is exact (`Fraction`). Display rounding: 2 dp, half-up (`grading.numb
 
 ## 6. Examination policies, timing and navigation
 
-`Exam.policies` (validated by `apps/exams/policies.py`):
+`Exam.policies` (validated by `apps/exams/policies.py`; every key is optional and the
+defaults reproduce V1):
 
 ```json
 {
-  "navigation": {"mode": "free|sequential_sections|forward_only", "lock_on_commit": false},
+  "navigation": {"mode": "free|sequential_sections|forward_only", "lock_on_commit": false, "read_only_revisit": false},
   "shuffle": {"sections": false, "subsections": false, "questions": false, "options": false},
-  "integrity": {"tab_switch_limit": 3, "on_exceed": "log|auto_submit", "debounce_ms": 1500},
-  "warnings": {"halfway": true, "final_minutes": 5},
-  "calculator": "none|basic|scientific"
+  "integrity": {"tab_switch_limit": 3, "on_exceed": "log|auto_submit", "debounce_ms": 1500, "fullscreen": "off|prompt|required"},
+  "warnings": {"halfway": true, "final_minutes": 5, "milestones_minutes": []},
+  "calculator": "none|basic|scientific",
+  "attempts": {"max_attempts": 1, "ranking": "first|latest|highest", "cooldown_minutes": 0},
+  "sections": {"early_finish": true, "unused_time": "forfeit|carry_forward"},
+  "question_timer_seconds": null,
+  "section_choice": null
 }
 ```
+
+`SectionNode.settings` (sections and subsections; validated by `NodePolicies`, only set keys are stored):
+`shuffle`, `navigation` (`free|sequential|forward_only`), `read_only_revisit`, `question_timer_seconds`
+(`0` = no limit), `response_limit {count, mode: limit|best_of}`, `pool {draw}`.
+**Precedence**: exam policy, overridden by the section's settings, overridden by the subsection's
+(`apps.exams.policies.effective_policy`); the server enforces the effective value on every write and
+navigation. Details of every key, retakes, optional questions/sections, pools and the administrator
+operations are in `docs/api/live-exams.md` ("Exam engine V2") and `docs/v2/exam-engine.md`.
 
 ### Timing modes (`Exam.timing_mode`)
 
@@ -209,13 +222,19 @@ Arithmetic is exact (`Fraction`). Display rounding: 2 dp, half-up (`grading.numb
 | `window` | `opens_at`, `closes_at`, `duration_seconds` | `opens_at ≤ now` and (`now + duration ≤ closes_at` or `allow_shortened_attempts`) and `now < closes_at` | `min(start + duration, closes_at)` |
 | `individual` | `duration_seconds`, `latest_start_at` (`opens_at` optional) | `opens_at ≤ now ≤ latest_start_at` | `start + duration` |
 
+With `Exam.hard_close` and `closes_at`, every attempt deadline is capped at `closes_at` (accommodation
+time and retakes included); manual closing always finalises everything. Retakes
+(`policies.attempts`) start new attempts under the same timing rules.
+
 Sectional timing (`sectional_timing = true`): every top-level section has
 `duration_seconds`; the exam duration equals their sum. Section windows are
 fixed when the attempt starts — derived from `opens_at` in `global` mode and
 from the attempt start otherwise. Only the section whose window contains
 "now" is accessible; earlier sections are locked; unused time does not carry
-forward. A student may *finish a section early*: it locks immediately and
-they wait for the next window. Not allowed with: section shuffling, `window`
+forward. A student may *finish a section early* (unless `sections.early_finish` is
+false): it locks immediately and they wait for the next window - or, with
+`sections.unused_time = "carry_forward"` (individual-start exams), the next window opens at once and keeps
+its original end. Not allowed with: section shuffling, `window`
 mode with shortened attempts, `untimed`.
 
 Navigation (`policies.navigation.mode`), enforced on every server write:
@@ -292,6 +311,7 @@ writes also send `X-Attempt-Session: <session_token>`.
 | `PUT attempts/{id}/responses/{qkey}` | Save `{payload, marked_for_review, base_revision, op_id, commit}` |
 | `POST attempts/{id}/navigate` | `{question_key, op_id}` → records visit/current question; enforces navigation |
 | `POST attempts/{id}/finish-section` | `{section_id}` → locks the section (sequential / sectional) |
+| `POST attempts/{id}/select-sections` | `{section_ids}` → final choice of optional sections (`policies.section_choice`) |
 | `POST attempts/{id}/events` | Batched telemetry `{events:[{id, kind, question_key?, client_ts, payload?}]}` |
 | `POST attempts/{id}/visibility` | One hidden period `{period_id, hidden_at, visible_at, duration_ms}` → `{violation_count, limit, action}` |
 | `POST attempts/{id}/submit` | `{op_id}` → idempotent; returns receipt |

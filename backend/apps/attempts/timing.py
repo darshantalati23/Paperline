@@ -39,6 +39,12 @@ class Timing:
     start_from: datetime | None
     start_until: datetime | None
     ends_at: datetime | None
+    hard_close: bool = False
+
+    @property
+    def hard_cap(self) -> datetime | None:
+        """No attempt may run past this instant (``closes_at`` of a hard-close exam)."""
+        return self.closes_at if self.hard_close and self.closes_at else None
 
     @property
     def duration(self) -> timedelta:
@@ -59,6 +65,7 @@ def parse_timing(snapshot: dict) -> Timing:
         start_from=_dt(t.get("start_from")),
         start_until=_dt(t.get("start_until")),
         ends_at=_dt(t.get("ends_at")),
+        hard_close=bool(t.get("hard_close")),
     )
 
 
@@ -123,14 +130,26 @@ def decide_start(t: Timing, now: datetime) -> StartDecision:
 class AttemptPlan:
     deadline_at: datetime | None
     section_windows: list[dict]  # [{"section_id", "starts_at", "ends_at"}] ISO strings; [] unless sectional
+    extra_seconds: int = 0  # accommodation time actually granted
 
 
-def plan_attempt(snapshot: dict, t: Timing, started_at: datetime) -> AttemptPlan:
+def _clamp_windows(windows: list[dict], cap: datetime) -> None:
+    for w in windows:
+        for key in ("starts_at", "ends_at"):
+            if parse_datetime(w[key]) > cap:
+                w[key] = cap.isoformat()
+
+
+def plan_attempt(snapshot: dict, t: Timing, started_at: datetime, extra_seconds: int = 0) -> AttemptPlan:
     """Deadline and sectional windows for an attempt starting at ``started_at``.
 
     Sectional windows are fixed once: from ``opens_at`` in global mode (so a
     latecomer joins mid-way and has already lost earlier sections) and from the
     attempt start otherwise. The deadline is the end of the last window.
+
+    ``extra_seconds`` (an accommodation) is added to the deadline and to the
+    last section window. A hard close (``closes_at`` of an exam with
+    ``hard_close``) caps the deadline - with or without extra time.
     """
     windows: list[dict] = []
     if t.sectional:
@@ -149,7 +168,66 @@ def plan_attempt(snapshot: dict, t: Timing, started_at: datetime) -> AttemptPlan
         deadline = started_at + t.duration
     if t.mode == "window" and t.closes_at and deadline is not None:
         deadline = min(deadline, t.closes_at)  # shortened attempts end with the window
-    return AttemptPlan(deadline, windows)
+    cap = t.hard_cap
+    if cap is not None and deadline is not None and deadline > cap:
+        deadline = cap
+        _clamp_windows(windows, cap)
+    applied = 0
+    if extra_seconds and deadline is not None:
+        extended = deadline + timedelta(seconds=extra_seconds)
+        if cap is not None and extended > cap:
+            extended = cap
+        applied = max(0, int((extended - deadline).total_seconds()))
+        deadline = extended
+        if windows and applied:
+            windows[-1]["ends_at"] = deadline.isoformat()
+    return AttemptPlan(deadline, windows, applied)
+
+
+# --- Adjusting running attempts (pause, deadline adjustment, carry-forward) ----------------------------
+
+
+def shift_windows(windows: list[dict], since: datetime, delta: timedelta) -> list[dict]:
+    """Move the not-yet-ended part of the timetable later by ``delta`` (resume after a pause).
+
+    A window that contains ``since`` keeps its start and ends later; windows
+    that had not started move as a whole; finished windows stay."""
+    out = []
+    for w in windows:
+        start, end = parse_datetime(w["starts_at"]), parse_datetime(w["ends_at"])
+        if end > since:
+            if start > since:
+                start += delta
+            end += delta
+        out.append({**w, "starts_at": start.isoformat(), "ends_at": end.isoformat()})
+    return out
+
+
+def extend_last_window(windows: list[dict], new_deadline: datetime) -> list[dict]:
+    if not windows:
+        return windows
+    last = {**windows[-1], "ends_at": new_deadline.isoformat()}
+    return [*windows[:-1], last]
+
+
+def carry_forward(windows: list[dict], section_id: str, now: datetime) -> tuple[list[dict], int]:
+    """Finishing ``section_id`` early: its window ends now and the next window opens now
+    (keeping its original end), so the unused time is added to the next section.
+    Returns the new windows and the carried seconds (0 if nothing changes)."""
+    ids = [w["section_id"] for w in windows]
+    if section_id not in ids:
+        return windows, 0
+    i = ids.index(section_id)
+    if i + 1 >= len(windows):
+        return windows, 0
+    current_end = parse_datetime(windows[i]["ends_at"])
+    nxt_start = parse_datetime(windows[i + 1]["starts_at"])
+    if now >= current_end or now >= nxt_start:
+        return windows, 0
+    out = [dict(w) for w in windows]
+    out[i]["ends_at"] = now.isoformat()
+    out[i + 1]["starts_at"] = now.isoformat()
+    return out, int((nxt_start - now).total_seconds())
 
 
 def windows_by_section(section_windows: list[dict]) -> dict[str, tuple[datetime, datetime]]:

@@ -22,6 +22,13 @@ Administrator API for examination authoring (mounted under /api/admin/).
     GET    exams/<id>/preview          student renderer payload built from the draft (admin preview mode)
     GET    exams/<id>/versions
     GET    exams/<id>/audit
+    POST   exams/<id>/items/bulk       {item_ids, action: move|remove|pin|unpin|set_variant, node_id?, variant_key?}
+    POST   exams/<id>/items/duplicate  {item_ids}
+    GET|POST        exams/<id>/accommodations
+    PATCH|DELETE    exams/<id>/accommodations/<aid>
+    POST   exams/<id>/save-as-template {name, description?}
+    GET    exam-templates              user-defined templates
+    DELETE exam-templates/<id>
 """
 
 from __future__ import annotations
@@ -43,9 +50,9 @@ from apps.questions.services import serialize_question
 from apps.questions.views import QuestionInputSerializer, apply_question_input
 
 from . import services
-from .models import Exam, ExamItem, ExamStatus, NodeKind, SectionNode, TimingMode
+from .models import Accommodation, Exam, ExamItem, ExamStatus, ExamTemplate, NodeKind, SectionNode, TimingMode
 from .snapshot import build_paper, build_snapshot, default_ordering, student_view
-from .templates import TEMPLATES, template_catalogue
+from .templates import template_catalogue
 
 
 def _iso(v):
@@ -69,6 +76,7 @@ def serialize_exam(exam: Exam, counts: dict | None = None) -> dict:
         "latest_start_at": _iso(exam.latest_start_at),
         "allow_shortened_attempts": exam.allow_shortened_attempts,
         "sectional_timing": exam.sectional_timing,
+        "hard_close": exam.hard_close,
         "policies": exam.policies,
         "published_version": (
             {"id": str(pv.id), "version": pv.version, "published_at": _iso(pv.published_at),
@@ -113,7 +121,8 @@ class TemplateListView(APIView):
 
 class ExamCreateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=200)
-    template = serializers.ChoiceField(choices=list(TEMPLATES), default="custom")
+    # built-in key ("jee", "gate", "cat", "custom") or "user:<uuid>" (a saved template)
+    template = serializers.CharField(max_length=64, default="custom")
 
 
 class ExamListView(APIView):
@@ -161,6 +170,7 @@ class ExamSettingsSerializer(serializers.Serializer):
     latest_start_at = serializers.DateTimeField(required=False, allow_null=True)
     allow_shortened_attempts = serializers.BooleanField(required=False)
     sectional_timing = serializers.BooleanField(required=False)
+    hard_close = serializers.BooleanField(required=False)
     policies = serializers.JSONField(required=False)
     base_revision = serializers.IntegerField(required=False)
 
@@ -227,7 +237,7 @@ def serialize_tree(exam: Exam) -> dict:
             "duration_seconds": node.duration_seconds,
             "settings": node.settings or {},
             "items": [
-                {"item_id": str(i.id), "pin_position": i.pin_position,
+                {"item_id": str(i.id), "pin_position": i.pin_position, "variant_key": i.variant_key,
                  "question": serialize_question(i.question, brief=True)}
                 for i in items_by_node.get(node.id, [])
             ],
@@ -304,7 +314,7 @@ class NodeDetailView(APIView):
         for field in ("title", "instructions_md", "duration_seconds", "settings"):
             if field in ser.validated_data:
                 value = ser.validated_data[field]
-                setattr(node, field, (value or {}) if field == "settings" else value)
+                setattr(node, field, services.validate_node_settings(value or {}) if field == "settings" else value)
         node.save()
         services.bump_revision(exam)
         return Response(serialize_tree(exam))
@@ -358,6 +368,11 @@ class ItemDetailView(APIView):
         item = self._item(exam, iid)
         if "pin_position" in request.data:
             item.pin_position = bool(request.data["pin_position"])
+        if "variant_key" in request.data:
+            key = str(request.data["variant_key"] or "").strip()
+            if len(key) > 64:
+                raise validation_error("variant_key is at most 64 characters.")
+            item.variant_key = key
         item.save()
         services.bump_revision(exam)
         return Response(serialize_tree(exam))
@@ -368,6 +383,108 @@ class ItemDetailView(APIView):
         self._item(exam, iid).delete()
         services.bump_revision(exam)
         return Response(serialize_tree(exam))
+
+
+class ItemBulkView(APIView):
+    """One action on many placements, all or nothing."""
+
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, pk):
+        exam = get_exam(pk)
+        ensure_editable(exam)
+        result = services.bulk_items(
+            exam, item_ids=request.data.get("item_ids"), action=request.data.get("action"),
+            node_id=request.data.get("node_id"), variant_key=request.data.get("variant_key"), actor=request.user,
+        )
+        return Response({**result, "tree": serialize_tree(exam)})
+
+
+class ItemDuplicateView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, pk):
+        exam = get_exam(pk)
+        ensure_editable(exam)
+        created = services.duplicate_items(exam, item_ids=request.data.get("item_ids"), actor=request.user)
+        return Response({"created_item_ids": [str(i.id) for i in created], "tree": serialize_tree(exam)}, status=status.HTTP_201_CREATED)
+
+
+class AccommodationSerializer(serializers.Serializer):
+    user_id = serializers.IntegerField(required=False)
+    email = serializers.CharField(required=False, max_length=254)
+    username = serializers.CharField(required=False, max_length=150)
+    extra_seconds = serializers.IntegerField(min_value=1, max_value=services.MAX_ACCOMMODATION_SECONDS)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=500)
+
+
+class AccommodationPatchSerializer(serializers.Serializer):
+    extra_seconds = serializers.IntegerField(required=False, min_value=1, max_value=services.MAX_ACCOMMODATION_SECONDS)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=500)
+
+
+class AccommodationListView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def get(self, request, pk):
+        exam = get_exam(pk)
+        rows = exam.accommodations.select_related("user")
+        return Response({"results": [services.serialize_accommodation(r) for r in rows]})
+
+    @transaction.atomic
+    def post(self, request, pk):
+        exam = get_exam(pk, lock=True)
+        ser = AccommodationSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        row = services.create_accommodation(exam, dict(ser.validated_data), request.user)
+        return Response(services.serialize_accommodation(row), status=status.HTTP_201_CREATED)
+
+
+class AccommodationDetailView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def _row(self, pk, aid) -> Accommodation:
+        row = Accommodation.objects.select_related("user").filter(pk=aid, exam_id=pk).first()
+        if row is None:
+            raise not_found("Accommodation not found.")
+        return row
+
+    def patch(self, request, pk, aid):
+        ser = AccommodationPatchSerializer(data=request.data, partial=True)
+        ser.is_valid(raise_exception=True)
+        row = services.update_accommodation(self._row(pk, aid), dict(ser.validated_data), request.user)
+        return Response(services.serialize_accommodation(row))
+
+    def delete(self, request, pk, aid):
+        services.delete_accommodation(self._row(pk, aid), request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SaveAsTemplateView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, pk):
+        exam = get_exam(pk)
+        row = services.save_as_template(
+            exam, name=str(request.data.get("name") or ""), description=str(request.data.get("description") or ""), actor=request.user
+        )
+        return Response(services.serialize_user_template(row), status=status.HTTP_201_CREATED)
+
+
+class UserTemplateListView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        rows = ExamTemplate.objects.select_related("created_by")
+        return Response({"templates": [services.serialize_user_template(r) for r in rows]})
+
+
+class UserTemplateDetailView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def delete(self, request, tid):
+        services.delete_template(tid, request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ExamQuestionCreateView(APIView):

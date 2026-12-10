@@ -24,24 +24,26 @@ import hashlib
 import json
 import logging
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, TypeVar
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.utils.dateparse import parse_datetime
 
 from apps.common import clock
-from apps.common.errors import ApiError, conflict, not_found
+from apps.common.errors import ApiError, conflict, forbidden, not_found
 from apps.common.models import audit
-from apps.exams.models import Exam, ExamStatus
+from apps.exams.models import Accommodation, Exam, ExamStatus
 from apps.grading import api as grading
 from apps.integrity.models import EventKind
 from apps.integrity.services import record_event
 
+from . import delivery
 from . import navigation as nav_rules
 from .models import Attempt, AttemptStatus, Response, SubmitReason
 from .ordering import generate_ordering
-from .timing import decide_start, parse_timing, plan_attempt, windows_by_section
+from .timing import carry_forward, decide_start, parse_timing, plan_attempt, windows_by_section
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +90,9 @@ def _due_reason(attempt: Attempt, now: datetime) -> str | None:
     """Why an in-progress attempt must be submitted right now (None = still open)."""
     if attempt.status != AttemptStatus.IN_PROGRESS:
         return None
-    if attempt.deadline_at and now >= attempt.deadline_at:
+    # A paused attempt's clock is frozen at the instant of the pause.
+    clock_now = attempt.paused_at or now
+    if attempt.deadline_at and clock_now >= attempt.deadline_at:
         return SubmitReason.EXPIRED
     status = Exam.objects.filter(pk=attempt.exam_id).values_list("status", flat=True).first()
     if status == ExamStatus.CLOSED:
@@ -122,7 +126,14 @@ def submit_attempt(attempt: Attempt, reason: str, actor=None) -> Attempt:
         locked.submitted_at = submitted_at
         locked.receipt_code = _new_receipt_code()
         locked.last_activity_at = now
-        locked.save(update_fields=["status", "submit_reason", "submitted_at", "receipt_code", "last_activity_at"])
+        fields = ["status", "submit_reason", "submitted_at", "receipt_code", "last_activity_at"]
+        if locked.paused_at:  # submitted while paused: the pause ends with the attempt
+            locked.paused_total_seconds += max(0, int((now - locked.paused_at).total_seconds()))
+            locked.paused_at = None
+            fields += ["paused_at", "paused_total_seconds"]
+        if _prune_unchosen_sections(locked):
+            fields.append("ordering")
+        locked.save(update_fields=fields)
 
         kind = {
             SubmitReason.EXPIRED: EventKind.EXPIRED,
@@ -134,6 +145,15 @@ def submit_attempt(attempt: Attempt, reason: str, actor=None) -> Attempt:
         record_event(locked, kind, payload=payload, at=now)
         grade_attempt(locked)
     return locked
+
+
+def _prune_unchosen_sections(attempt: Attempt) -> bool:
+    """Section choice never made: the choice sections are not part of the delivered set."""
+    choice = delivery.choice_policy(attempt.exam_version.snapshot)
+    if not choice or (attempt.nav_state or {}).get(delivery.SELECTION_KEY):
+        return False
+    pruned = delivery.prune_unselected(attempt.ordering, set(), set(choice["section_ids"]))
+    return bool(pruned)
 
 
 def ensure_finalized(attempt: Attempt) -> Attempt:
@@ -151,12 +171,13 @@ def finalize_overdue(exam: Exam | None = None) -> int:
     """Submit every overdue attempt (optionally for one exam). Used by the sweep command."""
     now = clock.now()
     qs = Attempt.objects.filter(status=AttemptStatus.IN_PROGRESS)
-    qs = qs.filter(Q(deadline_at__lte=now) | Q(exam__status=ExamStatus.CLOSED))
+    qs = qs.filter(Q(deadline_at__lte=now, paused_at__isnull=True) | Q(exam__status=ExamStatus.CLOSED))
     if exam is not None:
         qs = qs.filter(exam=exam)
     count = 0
-    for attempt in qs.only("pk", "deadline_at"):
-        reason = SubmitReason.EXPIRED if attempt.deadline_at and attempt.deadline_at <= now else SubmitReason.EXAM_CLOSED
+    for attempt in qs.only("pk", "deadline_at", "paused_at"):
+        overdue = attempt.paused_at is None and attempt.deadline_at and attempt.deadline_at <= now
+        reason = SubmitReason.EXPIRED if overdue else SubmitReason.EXAM_CLOSED
         try:
             submit_attempt(attempt, reason)
             count += 1
@@ -165,12 +186,22 @@ def finalize_overdue(exam: Exam | None = None) -> int:
     return count
 
 
-def _locked_write(user, attempt_id, body: Callable[[Attempt, datetime], T]) -> T:
+class CommitThenRaise(Exception):
+    """Raised by a write body that has already recorded what must survive (e.g. an
+    event): the transaction commits and ``error`` is raised afterwards."""
+
+    def __init__(self, error: ApiError):
+        self.error = error
+
+
+def _locked_write(user, attempt_id, body: Callable[[Attempt, datetime], T], *, allow_paused: bool = False) -> T:
     """Run ``body`` with the attempt row locked and the attempt known to be open.
 
     If the attempt is (or has just become, via lazy expiry) submitted, the
-    finalisation is committed and ``attempt_closed`` is raised afterwards."""
+    finalisation is committed and ``attempt_closed`` is raised afterwards.
+    A paused attempt refuses writes with ``attempt_paused`` unless ``allow_paused``."""
     closed: Attempt | None = None
+    deferred: ApiError | None = None
     with transaction.atomic():
         try:
             attempt = Attempt.objects.select_for_update(of=("self",)).select_related("exam_version").get(pk=attempt_id, user=user)
@@ -183,7 +214,18 @@ def _locked_write(user, attempt_id, body: Callable[[Attempt, datetime], T]) -> T
         if attempt.status == AttemptStatus.SUBMITTED:
             closed = attempt
         else:
-            return body(attempt, now)
+            if attempt.paused_at and not allow_paused:
+                raise conflict(
+                    "attempt_paused",
+                    "This attempt is paused by an administrator. Wait for it to be resumed.",
+                    {"paused_at": attempt.paused_at.isoformat()},
+                )
+            try:
+                return body(attempt, now)
+            except CommitThenRaise as exc:
+                deferred = exc.error
+    if deferred is not None:
+        raise deferred
     raise conflict(
         "attempt_closed",
         "This attempt has ended; no further changes are accepted.",
@@ -191,7 +233,9 @@ def _locked_write(user, attempt_id, body: Callable[[Attempt, datetime], T]) -> T
     )
 
 
-run_locked_write = _locked_write  # used by the integrity module
+def run_locked_write(user, attempt_id, body, *, allow_paused: bool = True):
+    """Used by the integrity module (telemetry, heartbeats): these keep working while paused."""
+    return _locked_write(user, attempt_id, body, allow_paused=allow_paused)
 
 
 # --- Start / resume / takeover ------------------------------------------------------------------
@@ -205,32 +249,79 @@ def _first_current(attempt: Attempt, snapshot: dict, now: datetime) -> tuple[str
     return accessible[0], ctx.index[accessible[0]]
 
 
+def attempts_policy(snapshot: dict) -> dict:
+    return {"max_attempts": 1, "ranking": "first", "cooldown_minutes": 0, **((snapshot.get("policies") or {}).get("attempts") or {})}
+
+
+def is_practice(snapshot: dict) -> bool:
+    """Unlimited attempts on an untimed examination: retakes stay open after answers are released."""
+    return attempts_policy(snapshot)["max_attempts"] is None and snapshot["timing"]["mode"] == "untimed"
+
+
+def answers_revealed(exam: Exam) -> bool:
+    """Has any answer-revealing release (solutions / answer keys) happened for this exam?"""
+    if exam.solutions_released_at is not None:
+        return True
+    try:
+        policy = exam.release_policy  # results.ReleasePolicy (one per exam)
+    except Exception:
+        return False
+    released = getattr(policy, "released", None) or {}
+    return bool(released.get("answers") or released.get("solutions"))
+
+
 def start_attempt(*, user, exam_id, acknowledged: bool, takeover: bool = False) -> dict:
-    """Start the student's attempt, or resume it (see module docstring for locking)."""
+    """Start the student's attempt, resume the running one, or start a retake.
+
+    Order of decisions (all under the exam row lock, so simultaneous starts by
+    the same student create exactly one attempt):
+
+    1. a running attempt is finalised if overdue, else resumed;
+    2. no attempt yet: start attempt number 1 (``decide_start`` timing rules);
+    3. all attempts submitted: ``max_attempts`` (``already_submitted`` when the
+       limit is 1, else ``attempt_limit_reached``), exam closed, answers
+       revealed (retake refused unless practice), ``cooldown_minutes``, then
+       the same timing rules as a first attempt.
+    """
     if acknowledged is not True:
         raise ApiError("acknowledgement_required", "Please confirm that you have read the instructions.", 400)
     submitted_id = None
-    with transaction.atomic():
-        exam = Exam.objects.select_for_update(of=("self",)).select_related("published_version").filter(pk=exam_id).first()
-        if exam is None or exam.status == ExamStatus.DRAFT or exam.published_version is None:
-            raise not_found("Examination not found.")
-        now = clock.now()
-        attempt = Attempt.objects.select_for_update(of=("self",)).select_related("exam_version").filter(exam=exam, user=user).first()
-        if attempt is not None:
-            reason = _due_reason(attempt, now)
-            if reason is not None:
-                attempt = submit_attempt(attempt, reason)
-            if attempt.status == AttemptStatus.SUBMITTED:
-                submitted_id = attempt.pk
-            else:
-                return _resume(attempt, takeover, now)
-        else:
-            return _create(exam, user, now)
-    raise conflict(
-        "already_submitted",
-        "You have already completed this examination.",
-        {"attempt_id": str(submitted_id)},
-    )
+    try:
+        with transaction.atomic():
+            exam = Exam.objects.select_for_update(of=("self",)).select_related("published_version").filter(pk=exam_id).first()
+            if exam is None or exam.status == ExamStatus.DRAFT or exam.published_version is None:
+                raise not_found("Examination not found.")
+            now = clock.now()
+            existing = list(
+                Attempt.objects.select_for_update(of=("self",)).select_related("exam_version").filter(exam=exam, user=user).order_by("-number")
+            )
+            latest = existing[0] if existing else None
+            if latest is not None and latest.status == AttemptStatus.IN_PROGRESS:
+                reason = _due_reason(latest, now)
+                if reason is not None:
+                    latest = submit_attempt(latest, reason)
+                if latest.status == AttemptStatus.IN_PROGRESS:
+                    return _resume(latest, takeover, now)
+            if latest is None:
+                return _create(exam, user, now, number=1)
+            allowed = attempts_policy(exam.published_version.snapshot)
+            if allowed["max_attempts"] is not None and latest.number >= allowed["max_attempts"]:
+                submitted_id = latest.pk
+                if allowed["max_attempts"] == 1:
+                    raise conflict(
+                        "already_submitted",
+                        "You have already completed this examination.",
+                        {"attempt_id": str(submitted_id), "attempts_used": latest.number, "max_attempts": 1},
+                    )
+                raise conflict(
+                    "attempt_limit_reached",
+                    f"You have used all {allowed['max_attempts']} attempts of this examination.",
+                    {"attempt_id": str(submitted_id), "attempts_used": latest.number, "max_attempts": allowed["max_attempts"]},
+                )
+            return _create(exam, user, now, number=latest.number + 1, previous=latest)
+    except IntegrityError:
+        # Backstop of the partial unique index (should be unreachable under the exam lock).
+        raise conflict("attempt_in_progress", "An attempt is already in progress. Reload to resume it.", {"start_blocked": False})
 
 
 def _resume(attempt: Attempt, takeover: bool, now: datetime) -> dict:
@@ -249,24 +340,68 @@ def _rotate_session(attempt: Attempt, now: datetime) -> None:
     record_event(attempt, EventKind.SESSION_TAKEOVER, at=now)
 
 
-def _create(exam: Exam, user, now: datetime) -> dict:
+def retake_block(exam: Exam, snapshot: dict, latest: Attempt, now: datetime) -> tuple[str, str, dict] | None:
+    """Why a student with ``latest`` (submitted) cannot start another attempt now, as
+    ``(code, message, details)``, or None. Shared by ``start_attempt`` and the catalogue."""
+    policy = attempts_policy(snapshot)
+    if policy["max_attempts"] is not None and latest.number >= policy["max_attempts"]:
+        if policy["max_attempts"] == 1:
+            return "already_submitted", "You have already completed this examination.", {}
+        return "attempt_limit_reached", f"You have used all {policy['max_attempts']} attempts of this examination.", {}
+    return _retake_timing_block(exam, snapshot, latest, now)
+
+
+def _retake_timing_block(exam: Exam, snapshot: dict, latest: Attempt, now: datetime):
     if exam.status == ExamStatus.CLOSED:
-        raise conflict("exam_closed", "This examination has been closed.", {"start_blocked": True})
+        return "exam_closed", "This examination has been closed.", {}
+    if answers_revealed(exam) and not is_practice(snapshot):
+        return (
+            "retake_closed_after_release",
+            "Answers have been released for this examination, so new attempts are no longer possible.",
+            {},
+        )
+    cooldown = attempts_policy(snapshot)["cooldown_minutes"]
+    if cooldown and latest.submitted_at:
+        available = latest.submitted_at + timedelta(minutes=cooldown)
+        if now < available:
+            return (
+                "cooldown_active",
+                "You can start your next attempt after the waiting period.",
+                {"available_at": available.isoformat(), "seconds_remaining": int((available - now).total_seconds() + 0.999)},
+            )
+    return None
+
+
+def _accommodation_seconds(exam: Exam, user) -> int:
+    row = Accommodation.objects.filter(exam=exam, user=user).first()
+    return row.extra_seconds if row else 0
+
+
+def _create(exam: Exam, user, now: datetime, number: int, previous: Attempt | None = None) -> dict:
     version = exam.published_version
     snapshot = version.snapshot
+    if previous is not None:
+        block = _retake_timing_block(exam, snapshot, previous, now)
+        if block:
+            code, message, details = block
+            raise conflict(code, message, {"start_blocked": True, **details})
+    elif exam.status == ExamStatus.CLOSED:
+        raise conflict("exam_closed", "This examination has been closed.", {"start_blocked": True})
     timing = parse_timing(snapshot)
     decision = decide_start(timing, now)
     if not decision.allowed:
         raise conflict(decision.code, decision.message, {"start_blocked": True})
-    plan = plan_attempt(snapshot, timing, now)
+    plan = plan_attempt(snapshot, timing, now, extra_seconds=_accommodation_seconds(exam, user))
     token = new_session_token()
     attempt = Attempt.objects.create(
         exam=exam,
         exam_version=version,
         user=user,
+        number=number,
         acknowledged_at=now,
         started_at=now,
         deadline_at=plan.deadline_at,
+        extra_seconds=plan.extra_seconds,
         section_windows=plan.section_windows,
         ordering=generate_ordering(snapshot),
         nav_state={"furthest_index": 0, "finished_sections": [], "current_question": None, "open_question": None},
@@ -274,14 +409,25 @@ def _create(exam: Exam, user, now: datetime) -> dict:
         session_started_at=now,
         last_activity_at=now,
     )
-    record_event(attempt, EventKind.ATTEMPT_STARTED, at=now, payload={"version": version.version})
+    payload = {"version": version.version}
+    if number > 1:
+        payload["number"] = number
+    if plan.extra_seconds:
+        payload["extra_seconds"] = plan.extra_seconds
+    record_event(attempt, EventKind.ATTEMPT_STARTED, at=now, payload=payload)
     first, index = _first_current(attempt, snapshot, now)
     if first is not None:
         ctx = nav_rules.build_context(attempt, snapshot)
         _enter_question(attempt, ctx, first, now, previous_section=None)
         attempt.nav_state["furthest_index"] = index
         attempt.save(update_fields=["nav_state"])
-    return {"attempt_id": str(attempt.pk), "session_token": token, "requires_takeover": False, "resumed": False}
+    return {
+        "attempt_id": str(attempt.pk),
+        "session_token": token,
+        "requires_takeover": False,
+        "resumed": False,
+        "attempt_number": number,
+    }
 
 
 def takeover_attempt(user, attempt_id) -> dict:
@@ -289,7 +435,7 @@ def takeover_attempt(user, attempt_id) -> dict:
         _rotate_session(attempt, now)
         return {"session_token": attempt.session_token}
 
-    return _locked_write(user, attempt_id, body)
+    return _locked_write(user, attempt_id, body, allow_paused=True)
 
 
 # --- Navigation -------------------------------------------------------------------------------------
@@ -302,18 +448,52 @@ def _section_end(ctx: nav_rules.NavContext, qkey: str) -> datetime | None:
     return window[1] if window else None
 
 
+def _timer_close(attempt: Attempt, ctx: nav_rules.NavContext, key: str, end: datetime) -> None:
+    """Fold the open interval into the question's used time (only questions with a timer are tracked)."""
+    nav = attempt.nav_state
+    since = nav.get("open_since")
+    nav["open_since"] = None
+    limit = ctx.policy(key).question_timer_seconds
+    if not limit or not since:
+        return
+    start = parse_datetime(since)
+    qtime = nav.setdefault("qtime", {})
+    before = float(qtime.get(key, 0))
+    if start is not None and end > start:
+        qtime[key] = before + (end - start).total_seconds()
+    if qtime.get(key, 0) >= limit:
+        _note_timer_expired(attempt, key, ctx.meta[key][0], limit, qtime[key], at=min(end, start + timedelta(seconds=limit - before)) if start else end)
+
+
+def _note_timer_expired(attempt: Attempt, key: str, section_id: str, limit: int, used: float, at: datetime) -> None:
+    expired = attempt.nav_state.setdefault("timer_expired", [])
+    if key in expired:
+        return
+    expired.append(key)
+    record_event(
+        attempt, EventKind.QUESTION_TIMER_EXPIRED, question_key=key, section_id=section_id, at=at,
+        payload={"limit_seconds": limit, "used_seconds": int(used)},
+    )
+
+
 def _close_interval(attempt: Attempt, ctx: nav_rules.NavContext, now: datetime) -> None:
     """Record ``question_exit`` for the open question, capped at its section window end
     (a student waiting between sectional windows must not accrue time)."""
     open_key = attempt.nav_state.get("open_question")
     if not open_key or open_key not in ctx.meta:
         attempt.nav_state["open_question"] = None
+        attempt.nav_state["open_since"] = None
         return
     end = now
     limit = _section_end(ctx, open_key)
     if limit is not None and limit < end:
         end = limit
     record_event(attempt, EventKind.QUESTION_EXIT, question_key=open_key, section_id=ctx.meta[open_key][0], at=end)
+    _timer_close(attempt, ctx, open_key, end)
+    if ctx.policy(open_key).read_only_revisit:
+        left = attempt.nav_state.setdefault("left", [])
+        if open_key not in left:
+            left.append(open_key)
     attempt.nav_state["open_question"] = None
 
 
@@ -335,7 +515,14 @@ def _enter_question(attempt: Attempt, ctx: nav_rules.NavContext, qkey: str, now:
     nav = attempt.nav_state
     nav["current_question"] = qkey
     nav["open_question"] = qkey
+    nav["open_since"] = now.isoformat()
     nav["furthest_index"] = max(int(nav.get("furthest_index", 0)), ctx.index[qkey])
+    # Every ancestor node that sets its own navigation tracks the furthest question reached inside it.
+    section_id, sub_id = ctx.meta[qkey]
+    for node_id, settings in ((section_id, ctx.section_settings.get(section_id)), (sub_id, ctx.sub_settings.get(sub_id) if sub_id else None)):
+        if node_id and (settings or {}).get("navigation") is not None:
+            frontier = nav.setdefault("node_furthest", {})
+            frontier[node_id] = max(int(frontier.get(node_id, -1)), ctx.index[qkey])
 
 
 def navigate(user, attempt_id, session_token, question_key: str, op_id: str) -> dict:
@@ -344,7 +531,7 @@ def navigate(user, attempt_id, session_token, question_key: str, op_id: str) -> 
         snapshot = attempt.exam_version.snapshot
         ctx = nav_rules.build_context(attempt, snapshot)
         if question_key not in ctx.index:
-            raise ApiError("validation_error", "Unknown question.", 400)
+            _raise_unselected_or_unknown(attempt, question_key)
         if op_id and attempt.nav_state.get("last_nav_op") == op_id:
             return nav_rules.nav_view(ctx, now)  # retried request
         nav_rules.check_navigate(ctx, question_key, now)
@@ -362,6 +549,13 @@ def navigate(user, attempt_id, session_token, question_key: str, op_id: str) -> 
     return _locked_write(user, attempt_id, body)
 
 
+def _raise_unselected_or_unknown(attempt: Attempt, question_key: str) -> None:
+    section_id = delivery.unselected_keys(attempt.ordering).get(question_key)
+    if section_id:
+        raise forbidden("section_not_selected", "You did not select this section.", {"section_id": section_id})
+    raise ApiError("validation_error", "Unknown question.", 400)
+
+
 def finish_section(user, attempt_id, session_token, section_id: str) -> dict:
     """Lock a section early (sequential navigation or sectional timing)."""
 
@@ -376,6 +570,10 @@ def finish_section(user, attempt_id, session_token, section_id: str) -> dict:
                 _close_interval(attempt, ctx, now)
             attempt.nav_state.setdefault("finished_sections", []).append(section_id)
             record_event(attempt, EventKind.SECTION_FINISHED, section_id=section_id, at=now)
+            fields = ["nav_state", "last_activity_at"]
+            carried = _carry_forward(attempt, snapshot, section_id, now)
+            if carried:
+                fields.append("section_windows")
             ctx = nav_rules.build_context(attempt, snapshot)
             accessible = nav_rules.accessible_keys(ctx, now)
             if accessible:
@@ -383,13 +581,86 @@ def finish_section(user, attempt_id, session_token, section_id: str) -> dict:
             else:  # sectional: wait for the next window
                 attempt.nav_state["current_question"] = None
             attempt.last_activity_at = now
-            attempt.save(update_fields=["nav_state", "last_activity_at"])
+            attempt.save(update_fields=fields)
             ctx = nav_rules.build_context(attempt, snapshot)
         view = nav_rules.nav_view(ctx, now)
         view["section_states"] = nav_rules.section_states(ctx, now)
         return view
 
     return _locked_write(user, attempt_id, body)
+
+
+def _carry_forward(attempt: Attempt, snapshot: dict, section_id: str, now: datetime) -> int:
+    """``sections.unused_time = carry_forward``: the next section opens now and keeps its end."""
+    policy = (snapshot["policies"].get("sections") or {})
+    if policy.get("unused_time") != "carry_forward" or snapshot["timing"]["mode"] == "global":
+        return 0
+    windows, carried = carry_forward(attempt.section_windows or [], section_id, now)
+    if carried:
+        attempt.section_windows = windows
+    return carried
+
+
+# --- Section choice -------------------------------------------------------------------------------------
+
+
+def select_sections(user, attempt_id, session_token, section_ids: list[str]) -> dict:
+    """``POST select-sections``: choose exactly ``choose`` of the choice sections. Final.
+
+    Repeating the same selection is accepted (retried request); a different one
+    is ``409 selection_final``. The unselected choice sections leave the delivered
+    paper (``ordering["unselected"]`` keeps them for maximum-marks arithmetic)."""
+
+    def body(attempt: Attempt, now: datetime) -> dict:
+        check_session(attempt, session_token)
+        snapshot = attempt.exam_version.snapshot
+        choice = delivery.choice_policy(snapshot)
+        if not choice:
+            raise ApiError("no_section_choice", "This examination has no optional sections.", 400)
+        wanted = list(dict.fromkeys(section_ids))
+        existing = (attempt.nav_state or {}).get(delivery.SELECTION_KEY)
+        if existing:
+            if sorted(existing) == sorted(wanted):
+                return _selection_view(attempt, snapshot, now)
+            raise conflict("selection_final", "Your section selection is final and cannot be changed.", {"selected": existing})
+        if len(wanted) != len(section_ids) or len(wanted) != choice["choose"] or not set(wanted) <= set(choice["section_ids"]):
+            raise ApiError(
+                "invalid_selection",
+                f"Select exactly {choice['choose']} of the optional sections.",
+                400,
+                {"choose": choice["choose"], "section_ids": choice["section_ids"]},
+            )
+        order = [s["id"] for s in attempt.ordering["sections"] if s["id"] in wanted]
+        ctx = nav_rules.build_context(attempt, snapshot)
+        pruned = delivery.prune_unselected(attempt.ordering, set(wanted), set(choice["section_ids"]))
+        attempt.nav_state[delivery.SELECTION_KEY] = order
+        record_event(attempt, EventKind.SECTIONS_SELECTED, at=now, payload={"section_ids": order, "unselected": pruned})
+        # If the current question sat in a section that just left the paper, move on.
+        ctx = nav_rules.build_context(attempt, snapshot)
+        open_key = attempt.nav_state.get("open_question")
+        if open_key and open_key not in ctx.index:
+            attempt.nav_state["open_question"] = None
+            attempt.nav_state["open_since"] = None
+        current = attempt.nav_state.get("current_question")
+        if current and current not in ctx.index:
+            attempt.nav_state["current_question"] = None
+        accessible = nav_rules.accessible_keys(ctx, now)
+        if attempt.nav_state.get("current_question") is None and accessible:
+            _enter_question(attempt, ctx, accessible[0], now, previous_section=None)
+        attempt.last_activity_at = now
+        attempt.save(update_fields=["nav_state", "ordering", "last_activity_at"])
+        return _selection_view(attempt, snapshot, now)
+
+    return _locked_write(user, attempt_id, body)
+
+
+def _selection_view(attempt: Attempt, snapshot: dict, now: datetime) -> dict:
+    ctx = nav_rules.build_context(attempt, snapshot)
+    return {
+        "selected": delivery.selected_sections(attempt),
+        "nav": nav_rules.nav_view(ctx, now),
+        "section_states": nav_rules.section_states(ctx, now),
+    }
 
 
 # --- Responses ----------------------------------------------------------------------------------------
@@ -403,6 +674,34 @@ def response_state(resp: Response, saved_at: datetime | None = None) -> dict:
         "locked": resp.locked,
         "saved_at": (saved_at or resp.updated_at).isoformat(),
     }
+
+
+def _check_response_limits(attempt: Attempt, ctx: nav_rules.NavContext, snapshot: dict, question_key: str) -> None:
+    """``response_limit.mode == limit``: refuse the (N+1)-th answered question of a node
+    (the question's subsection and its section are both checked)."""
+    section_id, sub_id = ctx.meta[question_key]
+    section = next(s for s in snapshot["sections"] if s["id"] == section_id)
+    keys_by_node = delivery.node_keys(ctx.ordering)
+    scopes = []
+    if sub_id:
+        sub = next(x for x in section["subsections"] if x["id"] == sub_id)
+        scopes.append((sub_id, sub.get("settings") or {}))
+    scopes.append((section_id, section.get("settings") or {}))
+    for node_id, settings in scopes:
+        limit = settings.get("response_limit")
+        if not limit or limit.get("mode") != "limit":
+            continue
+        answered = (
+            Response.objects.filter(attempt=attempt, question_key__in=keys_by_node[node_id], payload__isnull=False)
+            .exclude(question_key=question_key)
+            .count()
+        )
+        if answered >= limit["count"]:
+            raise conflict(
+                "response_limit_reached",
+                f"You can answer at most {limit['count']} question(s) here. Clear an answer to choose another question.",
+                {"node_id": node_id, "count": limit["count"], "answered": answered},
+            )
 
 
 def save_response(
@@ -421,6 +720,10 @@ def save_response(
         snapshot = attempt.exam_version.snapshot
         question = snapshot["questions"].get(question_key)
         ctx = nav_rules.build_context(attempt, snapshot)
+        if question is not None and question_key not in ctx.index:
+            section_id = delivery.unselected_keys(attempt.ordering).get(question_key)
+            if section_id:
+                raise forbidden("section_not_selected", "You did not select this section.", {"section_id": section_id})
         if question is None or question_key not in ctx.index:
             raise not_found("Question not found in this attempt.")
         resp, _ = Response.objects.select_for_update(of=("self",)).get_or_create(attempt=attempt, question_key=question_key)
@@ -435,9 +738,23 @@ def save_response(
                 {"revision": resp.revision, "payload": resp.payload, "marked_for_review": resp.marked_for_review, "locked": resp.locked},
             )
         nav_rules.check_write(ctx, question_key, resp.locked, now)
+        nav_rules.check_read_only(ctx, question_key)
+        timer = nav_rules.timer_state(ctx, question_key, now)
+        if timer and timer["expired"]:
+            _note_timer_expired(attempt, question_key, ctx.meta[question_key][0], timer["limit_seconds"], timer["used_seconds"], at=now)
+            attempt.save(update_fields=["nav_state"])
+            raise CommitThenRaise(
+                forbidden(
+                    "question_time_expired",
+                    "The time for this question is over; it can no longer be changed.",
+                    {"question_key": question_key, "limit_seconds": timer["limit_seconds"]},
+                )
+            )
 
         section_id = ctx.meta[question_key][0]
         changed = False
+        new_payload = resp.payload
+        payload_event = None
         events: list[tuple[str, dict]] = []
         if "payload" in data:
             try:
@@ -445,10 +762,11 @@ def save_response(
             except grading.ResponseInvalid as exc:
                 raise ApiError("invalid_response", exc.message, 400, {"path": exc.path})
             if new_payload != resp.payload:
-                kind = EventKind.RESPONSE_CLEARED if new_payload is None else EventKind.RESPONSE_CHANGED
+                if new_payload is not None and resp.payload is None:
+                    _check_response_limits(attempt, ctx, snapshot, question_key)
+                payload_event = EventKind.RESPONSE_CLEARED if new_payload is None else EventKind.RESPONSE_CHANGED
                 resp.payload = new_payload
                 changed = True
-                events.append((kind, {}))
         if "marked_for_review" in data and data["marked_for_review"] != resp.marked_for_review:
             resp.marked_for_review = data["marked_for_review"]
             changed = True
@@ -471,6 +789,12 @@ def save_response(
             resp.first_visited_at = now
         resp.last_op_id = op_id
         resp.save()
+        if payload_event is not None:
+            # Response history (V2 contract §3): what the answer became, and when.
+            record_event(
+                attempt, payload_event, question_key=question_key, section_id=section_id, at=now,
+                payload={"payload": resp.payload, "marked_for_review": resp.marked_for_review, "revision": resp.revision},
+            )
         for kind, extra in events:
             record_event(attempt, kind, question_key=question_key, section_id=section_id, at=now, payload={"revision": resp.revision, **extra})
         attempt.last_activity_at = now
@@ -490,7 +814,7 @@ def final_responses_digest(attempt: Attempt) -> str:
     and review flags but not timing."""
     rows = {r.question_key: r for r in attempt.responses.all()}
     items = []
-    for key in sorted(attempt.exam_version.snapshot["questions"]):
+    for key in sorted(delivery.delivered_keys(attempt)):
         r = rows.get(key)
         items.append([key, r.payload if r else None, bool(r.marked_for_review) if r else False])
     canonical = json.dumps(items, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -499,7 +823,7 @@ def final_responses_digest(attempt: Attempt) -> str:
 
 def receipt_for(attempt: Attempt) -> dict:
     rows = list(attempt.responses.all())
-    return {
+    receipt = {
         "attempt_id": str(attempt.pk),
         "exam_title": attempt.exam_version.snapshot["exam"]["title"],
         "submitted_at": attempt.submitted_at.isoformat() if attempt.submitted_at else None,
@@ -507,10 +831,20 @@ def receipt_for(attempt: Attempt) -> dict:
         "receipt_code": attempt.receipt_code,
         "answered": sum(1 for r in rows if r.payload is not None),
         "marked_for_review": sum(1 for r in rows if r.marked_for_review),
-        "total_questions": attempt.exam_version.snapshot["totals"]["question_count"],
+        "total_questions": len(delivery.delivered_keys(attempt)),
         "responses_digest": final_responses_digest(attempt),
         "digest_algorithm": "sha256",
     }
+    try:  # results module (lazy import; omitted when unavailable)
+        from apps.results.services import grade_revision
+
+        revision = grade_revision(attempt)
+        if revision is not None:
+            receipt["grade_revision"] = revision
+    except Exception:
+        pass
+    return receipt
+
 
 
 def submit_by_student(user, attempt_id, session_token) -> dict:
@@ -570,7 +904,7 @@ def close_exam(exam_id, actor) -> dict:
         finalised = 0
         open_attempts = Attempt.objects.select_for_update(of=("self",)).filter(exam=exam, status=AttemptStatus.IN_PROGRESS)
         for attempt in list(open_attempts):
-            overdue = attempt.deadline_at is not None and attempt.deadline_at <= now
+            overdue = attempt.paused_at is None and attempt.deadline_at is not None and attempt.deadline_at <= now
             submit_attempt(attempt, SubmitReason.EXPIRED if overdue else SubmitReason.EXAM_CLOSED, actor=actor)
             finalised += 1
         if newly_closed or finalised:
