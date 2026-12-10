@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/features/auth/AuthContext';
 import type { ConsoleController } from '../hooks/useConsole';
+import { limitText } from '../logic/limits';
 import { canOpen } from '../logic/navigation';
 import { countStates, paletteLabel } from '../logic/questionState';
 import type { QuestionStateName } from '../types';
@@ -63,7 +64,12 @@ export function Palette({ c }: { c: ConsoleController }) {
         <div className="cbt-avatar" aria-hidden="true">{initial}</div>
         <div>
           <div className="cbt-cand-name">{user?.display_name ?? user?.username ?? 'Candidate'}</div>
-          <div className="cbt-cand-sub">{user?.username}</div>
+          <div className="cbt-cand-sub">{user?.email ?? user?.username}</div>
+          {c.attemptNumber > 1 && <div className="cbt-cand-note">Attempt {c.attemptNumber}</div>}
+          {c.extraSeconds > 0 && <div className="cbt-cand-note">+{Math.round(c.extraSeconds / 60)} min extra time</div>}
+          {c.adjustSeconds !== 0 && (
+            <div className="cbt-cand-note">Time adjusted by the invigilator: {c.adjustSeconds > 0 ? '+' : '-'}{Math.max(1, Math.round(Math.abs(c.adjustSeconds) / 60))} min</div>
+          )}
         </div>
       </div>
 
@@ -87,6 +93,7 @@ export function Palette({ c }: { c: ConsoleController }) {
       <div className="cbt-palette-scroll">
         {sections.map((s) => {
           const keys = c.sectionKeysOf(s.id);
+          const sectionLimit = c.limits.find((l) => l.nodeId === s.id);
           const groups: Array<{ id: string; title: string | null; keys: string[] }> = [];
           const direct = keys.filter((k) => !paper.questions[k].subsection_id);
           if (direct.length) groups.push({ id: 'direct', title: s.subsections.length ? 'General' : null, keys: direct });
@@ -104,9 +111,14 @@ export function Palette({ c }: { c: ConsoleController }) {
                   </button>
                 )}
               </div>
+              {sectionLimit && <p className="cbt-pal-limit">{limitText(sectionLimit, 'this section')}</p>}
               {groups.map((g) => (
                 <div key={g.id}>
                   {g.title && <h3 className="cbt-pal-sub">{g.title}</h3>}
+                  {(() => {
+                    const subLimit = c.limits.find((l) => l.nodeId === g.id);
+                    return subLimit ? <p className="cbt-pal-limit">{limitText(subLimit, 'this part')}</p> : null;
+                  })()}
                   <div className="cbt-grid" role="grid" aria-label={g.title ?? `${s.title} questions`}>
                     {chunk(g.keys, COLUMNS).map((row, r) => (
                       <div role="row" key={r} style={{ display: 'contents' }}>
@@ -126,7 +138,7 @@ export function Palette({ c }: { c: ConsoleController }) {
                                   gridRefs.current[idx] = el;
                                 }}
                                 className={`cbt-pal-btn cbt-st cbt-st--${st} ${resp.unsynced ? 'is-unsynced' : ''} ${resp.locked ? 'is-locked' : ''}`}
-                                aria-label={paletteLabel(q.number, st, { current, locked: resp.locked, unsynced: resp.unsynced, unavailable: !openable })}
+                                aria-label={paletteLabel(q.number, st, { current, locked: resp.locked, unsynced: resp.unsynced, unavailable: !openable, viewOnly: c.lockOf(k)?.reason === 'read_only' || c.lockOf(k)?.reason === 'expired' })}
                                 aria-current={current ? 'true' : undefined}
                                 aria-disabled={!openable}
                                 tabIndex={k === tabKey ? 0 : -1}

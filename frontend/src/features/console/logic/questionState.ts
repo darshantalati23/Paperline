@@ -44,9 +44,10 @@ export function emptyCounts(): Record<QuestionStateName, number> {
 }
 
 /** Accessible name for a palette button, e.g. "Question 7: answered, marked for review". */
-export function paletteLabel(number: number, state: QuestionStateName, extra: { current?: boolean; locked?: boolean; unsynced?: boolean; unavailable?: boolean }): string {
+export function paletteLabel(number: number, state: QuestionStateName, extra: { current?: boolean; locked?: boolean; unsynced?: boolean; unavailable?: boolean; viewOnly?: boolean }): string {
   const parts = [`Question ${number}: ${STATE_LABELS[state]}`];
   if (extra.locked) parts.push('locked');
+  if (extra.viewOnly) parts.push('view-only');
   if (extra.unavailable) parts.push('not available');
   if (extra.unsynced) parts.push('not yet saved to the server');
   if (extra.current) parts.push('current question');

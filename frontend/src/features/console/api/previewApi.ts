@@ -11,7 +11,7 @@
  */
 import { ApiError, request } from '@/lib/api';
 import type { ConsoleState, ResponsePayload, SavedResponse } from '@/lib/types';
-import type { ClockResponse, SaveBody, SaveResult, TelemetryEvent, VisibilityPeriod, VisibilityResult } from '../types';
+import type { Announcement, ClockResponse, HeartbeatBody, HeartbeatResult, SaveBody, SaveResult, TelemetryEvent, VisibilityPeriod, VisibilityResult } from '../types';
 import type { ConsoleApi } from './consoleApi';
 
 export class PreviewApi implements ConsoleApi {
@@ -138,4 +138,11 @@ export class PreviewApi implements ConsoleApi {
   async reportVisibility(_p: VisibilityPeriod): Promise<VisibilityResult | null> {
     return null;
   }
+  async heartbeat(_b: HeartbeatBody): Promise<HeartbeatResult> {
+    return { ok: true, announcements: [] };
+  }
+  async announcements(): Promise<Announcement[]> {
+    return [];
+  }
+  async selectSections(_ids: string[]): Promise<void> {}
 }

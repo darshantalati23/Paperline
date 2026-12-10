@@ -4,6 +4,8 @@ import type { PaperQuestion } from '@/lib/types';
 import { QUESTION_TYPE_LABELS } from '@/lib/types';
 import type { ConsoleController } from '../hooks/useConsole';
 import { ResponseInput } from '../inputs/ResponseInput';
+import { selectionLimits } from '../inputs/ChoiceInput';
+import { QuestionTimer } from './QuestionTimer';
 
 const HINTS: Record<PaperQuestion['type'], string> = {
   mcq: 'Choose one option.',
@@ -16,11 +18,21 @@ const HINTS: Record<PaperQuestion['type'], string> = {
   multi_numerical: 'Type a number in each field.',
 };
 
+function hintFor(q: PaperQuestion): string {
+  if (q.type !== 'msq') return HINTS[q.type];
+  const { min, max } = selectionLimits(q);
+  if (max !== null && min !== null) return `Choose between ${min} and ${max} options.`;
+  if (max !== null) return `Choose at most ${max} ${max === 1 ? 'option' : 'options'}.`;
+  if (min !== null) return `Choose at least ${min} ${min === 1 ? 'option' : 'options'}.`;
+  return HINTS.msq;
+}
+
 export function QuestionPane({ c }: { c: ConsoleController }) {
   const q = c.currentQuestion!;
   const group = q.group_id ? c.paper!.groups[q.group_id] : null;
   const resp = c.responseOf(q.key);
-  const locked = resp.locked;
+  const lock = c.lockOf(q.key);
+  const disabled = !!lock;
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // A new question starts at the top of its own scroll area.
@@ -30,9 +42,9 @@ export function QuestionPane({ c }: { c: ConsoleController }) {
 
   const question = (
     <>
-      {locked && (
-        <p className="cbt-lockednote" role="note">
-          This answer has been submitted and is locked. It can no longer be changed.
+      {lock && lock.reason !== 'paused' && (
+        <p className={`cbt-lockednote ${lock.reason === 'limit' ? 'is-limit' : ''}`} role="note">
+          {lock.message}
         </p>
       )}
       <div className="cbt-stem">
@@ -42,7 +54,7 @@ export function QuestionPane({ c }: { c: ConsoleController }) {
         key={`${q.key}:${c.clearNonce[q.key] ?? 0}`}
         question={q}
         payload={resp.payload}
-        disabled={locked}
+        disabled={disabled}
         onChange={(payload, debounce) => c.queue.edit(q.key, { payload }, { debounceMs: debounce })}
       />
     </>
@@ -55,8 +67,9 @@ export function QuestionPane({ c }: { c: ConsoleController }) {
         <span className="cbt-qmark">
           Marks: <strong>{q.marking_summary}</strong>
         </span>
+        <QuestionTimer c={c} qkey={q.key} />
         <span className="cbt-qtype">
-          {QUESTION_TYPE_LABELS[q.type]} — {HINTS[q.type]}
+          {QUESTION_TYPE_LABELS[q.type]} — {hintFor(q)}
         </span>
       </div>
       {group ? (

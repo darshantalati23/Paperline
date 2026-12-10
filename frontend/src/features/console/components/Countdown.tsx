@@ -19,12 +19,15 @@ export function Countdown({
   label,
   variant = 'primary',
   lowAtMs = 5 * 60_000,
+  frozenAt = null,
 }: {
   clock: ServerClock;
   endsAt: string | null;
   label: string;
   variant?: 'primary' | 'secondary';
   lowAtMs?: number;
+  /** While the attempt is paused the display stands still at this instant (the server's `paused_at`). */
+  frozenAt?: string | null;
 }) {
   useTick();
   if (!endsAt) {
@@ -35,11 +38,11 @@ export function Countdown({
       </div>
     );
   }
-  const left = Math.max(0, clock.msUntil(endsAt));
-  const low = left <= lowAtMs;
+  const left = Math.max(0, frozenAt ? Date.parse(endsAt) - Date.parse(frozenAt) : clock.msUntil(endsAt));
+  const low = left <= lowAtMs && !frozenAt;
   return (
-    <div className={`cbt-timer is-${variant} ${low ? 'is-low' : ''}`} role="timer" aria-label={`${label}: ${formatCountdown(left)} remaining`}>
-      <span className="cbt-timer-label">{label}</span>
+    <div className={`cbt-timer is-${variant} ${low ? 'is-low' : ''} ${frozenAt ? 'is-paused' : ''}`} role="timer" aria-label={`${label}: ${formatCountdown(left)} remaining${frozenAt ? ', paused' : ''}`}>
+      <span className="cbt-timer-label">{label}{frozenAt ? ' (paused)' : ''}</span>
       <span className="cbt-timer-value">{formatCountdown(left)}</span>
     </div>
   );
