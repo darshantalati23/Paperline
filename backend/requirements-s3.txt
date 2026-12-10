@@ -1,0 +1,3 @@
+# Optional: private S3-compatible object storage for uploaded images.
+-r requirements.txt
+django-storages[s3]>=1.14
