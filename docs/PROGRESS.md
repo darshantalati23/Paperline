@@ -16,9 +16,9 @@ resume without reconstructing context. Architecture and contracts:
 | 6 | Frontend: design system, auth, app shell | done |
 | 7 | Frontend: CBT console + admin preview | done |
 | 8 | Frontend: admin authoring studio | done |
-| 9 | Frontend: admin operations (presets, imports, monitor, results) | in progress |
-| 10 | Frontend: student portal (catalogue, intro, receipt, results, review) | in progress |
-| 11 | Demo seed, Docker, deployment config, README | done (Docker image build to verify) |
+| 9 | Frontend: admin operations (presets, imports, monitor, results) | done |
+| 10 | Frontend: student portal (catalogue, intro, receipt, results, review) | done |
+| 11 | Demo seed, Docker, deployment config, README | done |
 | 12 | Playwright end-to-end + viewport review | in progress |
 
 ## Module ownership map
@@ -48,3 +48,4 @@ resume without reconstructing context. Architecture and contracts:
 | 2026-12-10 | `pytest` (all backend apps, isolated DB) | 406 passed |
 | 2026-12-10 | Independent leak probe (fresh student: catalogue, pre-start, console state) | no answer keys, solutions, grading params or solution-image ids; solution image → 404 |
 | 2026-12-10 | Console unit tests (`vitest`) | 33 passed |
+| 2026-12-10 | `docker compose build app` + `up` (DEBUG off, gunicorn, WhiteNoise) | image builds; `/api/health` ok; SPA + hashed bundle 200; CSRF login and student catalogue work on :8010 |
