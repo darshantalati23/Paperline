@@ -18,12 +18,18 @@ Three published examinations are created:
    three sequential sections each with its own fixed window.
 3. *Units & Measurement — synchronised sprint* — global start tomorrow
    (shows the *Upcoming* state and late-entry rules).
+4. *Motion and forces — practice round (results released)* — both demo
+   students have already submitted (simulated yesterday), the exam is closed
+   and scores and solutions are released, so the result, review, rank and
+   cohort screens have real data to show.
 """
 
 from __future__ import annotations
 
 import io
+from contextlib import contextmanager
 from datetime import timedelta
+from uuid import uuid4
 
 from django.db import transaction
 from PIL import Image, ImageDraw, ImageFont
@@ -459,12 +465,113 @@ def build_global_exam(actor) -> str:
     return f"published: {title}"
 
 
+# --- Examination 4: completed and released -----------------------------------------------------
+
+
+@contextmanager
+def simulated_clock(start):
+    """Temporarily move ``clock.now`` to a controllable time.
+
+    Used only to replay the demo students' attempts "yesterday" with realistic
+    gaps between questions, so time-spent analytics show plausible numbers.
+    Every timing rule still runs through the normal services.
+    """
+    state = {"now": start}
+    original = clock.now
+    clock.now = lambda: state["now"]
+    try:
+        yield state
+    finally:
+        clock.now = original
+
+
+def build_released_exam(actor) -> str:
+    from apps.accounts.models import User
+    from apps.attempts import services as attempt_services
+    from apps.results import services as result_services
+
+    title = "Motion and forces — practice round (demo, results released)"
+    exam = fresh_exam(title, "custom", actor)
+    if exam is None:
+        return f"exists: {title}"
+    real_now = clock.now()
+    exam.description = "Already taken by both demo students; closed with scores and solutions released."
+    exam.timing_mode = "window"
+    exam.duration_seconds = 30 * 60
+    exam.opens_at = real_now - timedelta(days=3)
+    exam.closes_at = real_now + timedelta(days=30)
+    exam.save()
+    forces = node(exam, "Forces and motion")
+
+    f1 = q("demo-rel-01", "mcq", "mcq-4-1",
+           "A net force of $12\\ \\text{N}$ acts on a $3\\ \\text{kg}$ mass. What is its acceleration?",
+           opts(("a", "$0.25\\ \\text{m s}^{-2}$"), ("b", "$4\\ \\text{m s}^{-2}$"),
+                ("c", "$9\\ \\text{m s}^{-2}$"), ("d", "$36\\ \\text{m s}^{-2}$")),
+           {"correct": ["b"]}, "$a = F/m = 12/3 = 4\\ \\text{m s}^{-2}$.",
+           title="Newton's second law", topics=["dynamics"], difficulty="easy", estimated_time_seconds=45)
+    f2 = q("demo-rel-02", "msq", "msq-jee-advanced",
+           "A book rests on a table. Which statements are correct?",
+           opts(("a", "The weight of the book and the normal force on it are equal in size."),
+                ("b", "The weight and the normal force form a Newton's third-law pair."),
+                ("c", "The net force on the book is zero."),
+                ("d", "The book pushes down on the table with a force equal to its weight.")),
+           {"correct": ["a", "c", "d"]},
+           "(a), (c), (d) are correct. Weight and normal force act on the *same* body, so they are not a "
+           "third-law pair; the pair of the normal force is the book's push on the table.",
+           title="Forces on a resting book", topics=["dynamics"], difficulty="medium", estimated_time_seconds=90)
+    f3 = q("demo-rel-03", "numerical", "numerical-penalty",
+           "A stone falls from rest for $2\\ \\text{s}$ ($g = 9.8\\ \\text{m s}^{-2}$). How far does it fall, "
+           "in metres?",
+           {"unit": "m"}, {"accepted": [{"type": "tolerance", "value": "19.6", "absolute": "0.05"}]},
+           "$s = \\tfrac12 g t^2 = \\tfrac12 \\times 9.8 \\times 4 = 19.6\\ \\text{m}$.",
+           title="Free fall distance", topics=["kinematics"], difficulty="easy", estimated_time_seconds=60)
+    f4 = q("demo-rel-04", "true_false", "true-false-1",
+           "An object moving at constant velocity must have zero net force acting on it.",
+           {}, {"correct": True},
+           "True — by Newton's first law, constant velocity means no acceleration, so the net force is zero.",
+           title="Constant velocity", topics=["dynamics"], difficulty="easy", estimated_time_seconds=20)
+    f5 = q("demo-rel-05", "text", "text-exact",
+           "What name is given to the tendency of a body to resist changes in its state of motion?",
+           {"max_length": 40}, {"accepted": ["inertia"], "case_sensitive": False, "normalize_whitespace": True},
+           "Inertia.", title="Inertia", topics=["dynamics"], difficulty="easy", estimated_time_seconds=20)
+    questions = [f1, f2, f3, f4, f5]
+    exam_services.add_items(exam, forces, [x.id for x in questions])
+    exam_services.publish(exam.id, actor)
+
+    # Each student's answers: (payload, marked_for_review, seconds spent before moving on).
+    scripts = {
+        "asha": [({"selected": "b"}, False, 40), ({"selected": ["a", "c"]}, True, 110),
+                 ({"value": "19.6"}, False, 75), ({"value": True}, False, 15), ({"value": "Inertia"}, False, 25)],
+        "rohan": [({"selected": "b"}, False, 70), ({"selected": ["a", "b"]}, False, 95),
+                  ({"value": "39.2"}, False, 120), ({"value": True}, False, 30), (None, False, 10)],
+    }
+    for offset, (username, answers) in enumerate(scripts.items()):
+        student = User.objects.get(username=username)
+        with simulated_clock(real_now - timedelta(days=1, hours=2 - offset)) as sim:
+            started = attempt_services.start_attempt(user=student, exam_id=exam.id, acknowledged=True)
+            attempt_id, token = started["attempt_id"], started["session_token"]
+            for question, (payload, marked, seconds) in zip(questions, answers):
+                key = str(question.id)
+                attempt_services.navigate(student, attempt_id, token, key, uuid4().hex)
+                if payload is not None or marked:
+                    attempt_services.save_response(
+                        student, attempt_id, token, key,
+                        data={"base_revision": 0, "op_id": uuid4().hex, "commit": False,
+                              "payload": payload, "marked_for_review": marked},
+                    )
+                sim["now"] += timedelta(seconds=seconds)
+            attempt_services.submit_by_student(student, attempt_id, token)
+    attempt_services.close_exam(exam.id, actor)
+    result_services.set_release(exam.id, actor, scores=True, solutions=True)
+    return f"published, attempted, closed and released: {title}"
+
+
 def seed_demo_exams() -> list[str]:
     from apps.accounts.models import User
 
     actor = User.objects.get(username="setter")
     lines = []
-    for builder in (build_mechanics_exam, build_aptitude_exam, build_global_exam):
+    for builder in (build_mechanics_exam, build_aptitude_exam, build_global_exam, build_released_exam):
         with transaction.atomic():
             lines.append(builder(actor))
     return lines
