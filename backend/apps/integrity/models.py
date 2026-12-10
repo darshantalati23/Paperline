@@ -15,7 +15,13 @@ from __future__ import annotations
 
 from django.db import models
 
+from apps.common import clock
 from apps.common.models import AppendOnlyModel
+
+
+def _server_now():
+    """Default for ``server_ts``: goes through ``clock.now`` so tests can move time."""
+    return clock.now()
 
 
 class EventKind(models.TextChoices):
@@ -37,6 +43,21 @@ class EventKind(models.TextChoices):
     FORCE_SUBMITTED = "force_submitted"
     CLIENT_OFFLINE = "client_offline"
     CLIENT_ONLINE = "client_online"
+    INSTRUCTIONS_OPENED = "instructions_opened"
+    CALCULATOR_OPENED = "calculator_opened"
+
+
+# Kinds a browser may report through POST attempts/{id}/events. Everything
+# else is written by the server only, so a client cannot forge e.g. a
+# "submitted" or "question_enter" event.
+CLIENT_SAFE_KINDS = frozenset(
+    {
+        EventKind.CLIENT_OFFLINE,
+        EventKind.CLIENT_ONLINE,
+        EventKind.INSTRUCTIONS_OPENED,
+        EventKind.CALCULATOR_OPENED,
+    }
+)
 
 
 class AttemptEvent(AppendOnlyModel):
@@ -46,7 +67,7 @@ class AttemptEvent(AppendOnlyModel):
     section_id = models.CharField(max_length=64, blank=True)
     payload = models.JSONField(default=dict, blank=True)
     client_ts = models.DateTimeField(null=True, blank=True)
-    server_ts = models.DateTimeField(auto_now_add=True)
+    server_ts = models.DateTimeField(default=_server_now, db_index=True)
     # Client-generated id used to de-duplicate retried batches and repeated
     # visibility reports for the same hidden period.
     client_event_id = models.CharField(max_length=64, blank=True)
