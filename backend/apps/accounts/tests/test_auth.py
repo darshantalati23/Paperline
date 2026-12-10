@@ -22,12 +22,12 @@ def test_register_always_creates_a_student_even_if_role_is_sent():
     token = client.cookies["csrftoken"].value
     res = client.post(
         "/api/auth/register",
-        {"username": "mallory", "password": "a-long-passphrase-42", "role": "admin", "is_staff": True},
+        {"email": "Mallory@Example.com", "password": "a-long-passphrase-42", "role": "admin", "is_staff": True},
         format="json",
         HTTP_X_CSRFTOKEN=token,
     )
     assert res.status_code == 201, res.content
-    user = User.objects.get(username="mallory")
+    user = User.objects.get(email="mallory@example.com")
     assert user.role == Role.STUDENT
     assert not user.is_staff and not user.is_superuser
     assert res.json()["role"] == "student"
@@ -59,15 +59,15 @@ def test_login_logout_and_me():
 
 
 def test_registration_rejects_weak_and_duplicate():
-    User.objects.create_user(username="taken", password="a-long-passphrase-42")
+    User.objects.create_user(username="taken", email="taken@example.com", password="a-long-passphrase-42")
     client = csrf_client()
     token = client.cookies["csrftoken"].value
-    weak = client.post("/api/auth/register", {"username": "newbie", "password": "12345678"}, format="json",
+    weak = client.post("/api/auth/register", {"email": "newbie@example.com", "password": "12345678"}, format="json",
                        HTTP_X_CSRFTOKEN=token)
     assert weak.status_code == 400 and weak.json()["error"]["code"] == "weak_password"
-    dup = client.post("/api/auth/register", {"username": "TAKEN", "password": "a-long-passphrase-42"}, format="json",
-                      HTTP_X_CSRFTOKEN=token)
-    assert dup.json()["error"]["code"] == "username_taken"
+    dup = client.post("/api/auth/register", {"email": " TAKEN@example.com ", "password": "a-long-passphrase-42"},
+                      format="json", HTTP_X_CSRFTOKEN=token)
+    assert dup.json()["error"]["code"] == "email_taken"
 
 
 def test_anonymous_and_student_cannot_use_admin_api():

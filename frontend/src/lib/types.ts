@@ -11,6 +11,7 @@ export type Role = 'student' | 'admin';
 export interface User {
   id: number;
   username: string;
+  email: string;
   display_name: string;
   role: Role;
 }

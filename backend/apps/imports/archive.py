@@ -4,8 +4,8 @@ Safe ZIP reader (and deterministic ZIP writer) for the Paperline format.
 Threat model: the archive is attacker-controlled. The reader therefore
 
 * never extracts to a path derived from an archive member name - the only
-  bytes ever written to disk are *validated images*, stored under a generated
-  name in a per-job staging directory;
+  bytes ever stored are *validated images*, written under a generated name
+  through a *sink* (``stagestore.StagingSink``: the ``"imports"`` storage);
 * enforces every size limit *before* decompressing (declared sizes, entry
   count, ratio) **and** while decompressing (reads are capped, so a lying
   header cannot inflate memory);
@@ -32,12 +32,11 @@ import io
 import re
 import stat
 import unicodedata
-import uuid
 import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Protocol
 
 from django.conf import settings
 
@@ -116,12 +115,18 @@ class ArchiveRejected(Exception):
         self.message = message
 
 
+class ImageSink(Protocol):
+    """Where verified images go. ``save_image`` returns the generated object name."""
+
+    def save_image(self, data: bytes, ext: str) -> str: ...
+
+
 @dataclass
 class StagedAsset:
-    """A verified image written to the staging directory."""
+    """A verified image written to the staging storage."""
 
     archive_path: str
-    staged_name: str  # generated file name inside the job's staging directory
+    staged_name: str  # generated object name below the job's staging prefix
     content_type: str
     ext: str  # real extension from the decoded format
     width: int
@@ -241,12 +246,12 @@ def _read_capped(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes 
     return None if len(data) > cap else data
 
 
-def read_archive(fileobj: BinaryIO, staging_dir: Path) -> ArchiveContents:
+def read_archive(fileobj: BinaryIO, sink: ImageSink) -> ArchiveContents:
     """Read and verify an uploaded archive.
 
     Raises ``ArchiveRejected`` for whole-archive failures. Member-level problems
     are returned in ``ArchiveContents.errors``; when there are any, the caller
-    should discard the staging directory.
+    should discard what the sink stored.
     """
     limits = _limits()
     try:
@@ -312,7 +317,7 @@ def read_archive(fileobj: BinaryIO, staging_dir: Path) -> ArchiveContents:
             if kind == "text":
                 _accept_text(contents, name, data)
             else:
-                _accept_image(contents, name, data, staging_dir)
+                _accept_image(contents, name, data, sink)
     return contents
 
 
@@ -362,7 +367,7 @@ def _accept_text(contents: ArchiveContents, name: str, data: bytes) -> None:
     contents.texts[name] = text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _accept_image(contents: ArchiveContents, name: str, data: bytes, staging_dir: Path) -> None:
+def _accept_image(contents: ArchiveContents, name: str, data: bytes, sink: ImageSink) -> None:
     try:
         content_type, ext, width, height = inspect_image(data)
     except ApiError as exc:
@@ -376,9 +381,7 @@ def _accept_image(contents: ArchiveContents, name: str, data: bytes, staging_dir
         contents.warnings.append(
             Finding(name, "extension_mismatch", f"The file name says .{declared} but the image is really {ext.upper()}.")
         )
-    staging_dir.mkdir(parents=True, exist_ok=True)
-    staged_name = f"{uuid.uuid4().hex}.{ext}"
-    (staging_dir / staged_name).write_bytes(data)
+    staged_name = sink.save_image(data, ext)
     contents.assets[name] = StagedAsset(
         archive_path=name,
         staged_name=staged_name,

@@ -1,6 +1,45 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "AttemptsPolicy": {
+      "additionalProperties": false,
+      "description": "Retakes. ``max_attempts`` null = unlimited (practice). ``ranking`` is read by results/analytics only.",
+      "properties": {
+        "max_attempts": {
+          "anyOf": [
+            {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 1,
+          "title": "Max Attempts"
+        },
+        "ranking": {
+          "default": "first",
+          "enum": [
+            "first",
+            "latest",
+            "highest"
+          ],
+          "title": "Ranking",
+          "type": "string"
+        },
+        "cooldown_minutes": {
+          "default": 0,
+          "maximum": 525600,
+          "minimum": 0,
+          "title": "Cooldown Minutes",
+          "type": "integer"
+        }
+      },
+      "title": "AttemptsPolicy",
+      "type": "object"
+    },
     "ExamPolicies": {
       "additionalProperties": false,
       "properties": {
@@ -8,7 +47,8 @@
           "$ref": "#/$defs/NavigationPolicy",
           "default": {
             "mode": "free",
-            "lock_on_commit": false
+            "lock_on_commit": false,
+            "read_only_revisit": false
           }
         },
         "shuffle": {
@@ -25,14 +65,16 @@
           "default": {
             "tab_switch_limit": 3,
             "on_exceed": "log",
-            "debounce_ms": 1500
+            "debounce_ms": 1500,
+            "fullscreen": "off"
           }
         },
         "warnings": {
           "$ref": "#/$defs/WarningPolicy",
           "default": {
             "halfway": true,
-            "final_minutes": 5
+            "final_minutes": 5,
+            "milestones_minutes": []
           }
         },
         "calculator": {
@@ -44,6 +86,46 @@
           ],
           "title": "Calculator",
           "type": "string"
+        },
+        "attempts": {
+          "$ref": "#/$defs/AttemptsPolicy",
+          "default": {
+            "max_attempts": 1,
+            "ranking": "first",
+            "cooldown_minutes": 0
+          }
+        },
+        "sections": {
+          "$ref": "#/$defs/SectionsPolicy",
+          "default": {
+            "early_finish": true,
+            "unused_time": "forfeit"
+          }
+        },
+        "question_timer_seconds": {
+          "anyOf": [
+            {
+              "maximum": 7200,
+              "minimum": 5,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Timer Seconds"
+        },
+        "section_choice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SectionChoice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "ExamPolicies",
@@ -74,6 +156,16 @@
           "minimum": 0,
           "title": "Debounce Ms",
           "type": "integer"
+        },
+        "fullscreen": {
+          "default": "off",
+          "enum": [
+            "off",
+            "prompt",
+            "required"
+          ],
+          "title": "Fullscreen",
+          "type": "string"
         }
       },
       "title": "IntegrityPolicy",
@@ -97,9 +189,62 @@
           "default": false,
           "title": "Lock On Commit",
           "type": "boolean"
+        },
+        "read_only_revisit": {
+          "default": false,
+          "title": "Read Only Revisit",
+          "type": "boolean"
         }
       },
       "title": "NavigationPolicy",
+      "type": "object"
+    },
+    "SectionChoice": {
+      "additionalProperties": false,
+      "description": "The student must select exactly ``choose`` of ``section_ids`` (final).",
+      "properties": {
+        "choose": {
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Choose",
+          "type": "integer"
+        },
+        "section_ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100,
+          "minItems": 2,
+          "title": "Section Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "choose",
+        "section_ids"
+      ],
+      "title": "SectionChoice",
+      "type": "object"
+    },
+    "SectionsPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "early_finish": {
+          "default": true,
+          "title": "Early Finish",
+          "type": "boolean"
+        },
+        "unused_time": {
+          "default": "forfeit",
+          "enum": [
+            "forfeit",
+            "carry_forward"
+          ],
+          "title": "Unused Time",
+          "type": "string"
+        }
+      },
+      "title": "SectionsPolicy",
       "type": "object"
     },
     "ShufflePolicy": {
@@ -243,6 +388,16 @@
           "minimum": 0,
           "title": "Final Minutes",
           "type": "integer"
+        },
+        "milestones_minutes": {
+          "items": {
+            "maximum": 600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 10,
+          "title": "Milestones Minutes",
+          "type": "array"
         }
       },
       "title": "WarningPolicy",
@@ -286,7 +441,8 @@
       "default": {
         "navigation": {
           "lock_on_commit": false,
-          "mode": "free"
+          "mode": "free",
+          "read_only_revisit": false
         },
         "shuffle": {
           "options": false,
@@ -296,14 +452,27 @@
         },
         "integrity": {
           "debounce_ms": 1500,
+          "fullscreen": "off",
           "on_exceed": "log",
           "tab_switch_limit": 3
         },
         "warnings": {
           "final_minutes": 5,
-          "halfway": true
+          "halfway": true,
+          "milestones_minutes": []
         },
-        "calculator": "none"
+        "calculator": "none",
+        "attempts": {
+          "cooldown_minutes": 0,
+          "max_attempts": 1,
+          "ranking": "first"
+        },
+        "sections": {
+          "early_finish": true,
+          "unused_time": "forfeit"
+        },
+        "question_timer_seconds": null,
+        "section_choice": null
       }
     }
   },

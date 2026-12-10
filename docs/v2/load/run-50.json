@@ -1,0 +1,144 @@
+{
+  "base": "http://127.0.0.1:8010",
+  "students": 50,
+  "questions": 20,
+  "think_s": 1.0,
+  "wall_seconds": 38.2,
+  "failed_journeys": [],
+  "endpoints": {
+    "GET /api/admin/exams/1c460993-f702-47e4-b965-ed85d8fb06b4/tree": {
+      "count": 1,
+      "p50_ms": 40.1,
+      "p95_ms": 40.1,
+      "p99_ms": 40.1,
+      "max_ms": 40.1,
+      "errors": {}
+    },
+    "GET attempt state": {
+      "count": 50,
+      "p50_ms": 554.6,
+      "p95_ms": 755.2,
+      "p99_ms": 771.6,
+      "max_ms": 771.6,
+      "errors": {}
+    },
+    "GET clock": {
+      "count": 191,
+      "p50_ms": 83.7,
+      "p95_ms": 430.9,
+      "p99_ms": 565.6,
+      "max_ms": 604.3,
+      "errors": {}
+    },
+    "GET csrf": {
+      "count": 51,
+      "p50_ms": 733.9,
+      "p95_ms": 992.3,
+      "p99_ms": 1053.8,
+      "max_ms": 1053.8,
+      "errors": {}
+    },
+    "GET monitor": {
+      "count": 1,
+      "p50_ms": 41.8,
+      "p95_ms": 41.8,
+      "p99_ms": 41.8,
+      "max_ms": 41.8,
+      "errors": {}
+    },
+    "PATCH /api/admin/exams/1c460993-f702-47e4-b965-ed85d8fb06b4": {
+      "count": 1,
+      "p50_ms": 17.2,
+      "p95_ms": 17.2,
+      "p99_ms": 17.2,
+      "max_ms": 17.2,
+      "errors": {}
+    },
+    "POST /api/admin/exams": {
+      "count": 1,
+      "p50_ms": 14.2,
+      "p95_ms": 14.2,
+      "p99_ms": 14.2,
+      "max_ms": 14.2,
+      "errors": {}
+    },
+    "POST /api/admin/exams/1c460993-f702-47e4-b965-ed85d8fb06b4/publish": {
+      "count": 1,
+      "p50_ms": 62.5,
+      "p95_ms": 62.5,
+      "p99_ms": 62.5,
+      "max_ms": 62.5,
+      "errors": {}
+    },
+    "POST /api/admin/exams/1c460993-f702-47e4-b965-ed85d8fb06b4/questions": {
+      "count": 20,
+      "p50_ms": 62.0,
+      "p95_ms": 83.0,
+      "p99_ms": 83.8,
+      "max_ms": 83.8,
+      "errors": {}
+    },
+    "POST heartbeat": {
+      "count": 100,
+      "p50_ms": 157.9,
+      "p95_ms": 397.5,
+      "p99_ms": 405.7,
+      "max_ms": 537.1,
+      "errors": {}
+    },
+    "POST login": {
+      "count": 1,
+      "p50_ms": 239.2,
+      "p95_ms": 239.2,
+      "p99_ms": 239.2,
+      "max_ms": 239.2,
+      "errors": {}
+    },
+    "POST navigate": {
+      "count": 1000,
+      "p50_ms": 96.5,
+      "p95_ms": 448.2,
+      "p99_ms": 543.7,
+      "max_ms": 633.8,
+      "errors": {}
+    },
+    "POST register": {
+      "count": 50,
+      "p50_ms": 2140.9,
+      "p95_ms": 4059.5,
+      "p99_ms": 4258.1,
+      "max_ms": 4258.1,
+      "errors": {}
+    },
+    "POST start": {
+      "count": 50,
+      "p50_ms": 432.7,
+      "p95_ms": 776.7,
+      "p99_ms": 813.7,
+      "max_ms": 813.7,
+      "errors": {}
+    },
+    "POST submit": {
+      "count": 50,
+      "p50_ms": 74.9,
+      "p95_ms": 177.6,
+      "p99_ms": 202.2,
+      "max_ms": 202.2,
+      "errors": {}
+    },
+    "PUT response": {
+      "count": 1000,
+      "p50_ms": 84.1,
+      "p95_ms": 471.0,
+      "p99_ms": 598.2,
+      "max_ms": 981.7,
+      "errors": {}
+    }
+  },
+  "monitor_counts": {
+    "attempts": 50,
+    "in_progress": 0,
+    "submitted": 50,
+    "with_violations": 0
+  }
+}

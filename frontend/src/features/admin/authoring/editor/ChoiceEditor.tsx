@@ -121,6 +121,15 @@ export function ChoiceEditor({ multi, definition, answerKey, contentMd, onChange
       </div>
 
       {multi && (
+        <SelectionLimits
+          definition={definition}
+          optionCount={options.length}
+          correctCount={correct.length}
+          onChange={(d) => onChange(d, answerKey)}
+        />
+      )}
+
+      {multi && (
         <fieldset className="grid gap-2 rounded-[5px] border border-line p-3">
           <legend className="px-1 text-sm font-medium">Other fully correct combinations (optional)</legend>
           <p className="text-xs text-mute">
@@ -150,5 +159,44 @@ export function ChoiceEditor({ multi, definition, answerKey, contentMd, onChange
         </fieldset>
       )}
     </div>
+  );
+}
+
+/** Optional min/max number of options a student may select (stored as definition.min_selections / max_selections). */
+function SelectionLimits({ definition, optionCount, correctCount, onChange }: {
+  definition: Record<string, unknown>; optionCount: number; correctCount: number; onChange: (d: Record<string, unknown>) => void;
+}) {
+  const min = definition.min_selections as number | undefined;
+  const max = definition.max_selections as number | undefined;
+  const set = (key: 'min_selections' | 'max_selections', text: string) => {
+    const next = { ...definition };
+    if (text === '') delete next[key];
+    else next[key] = Number(text);
+    onChange(next);
+  };
+  const problems: string[] = [];
+  if (max != null && max > optionCount) problems.push(`The maximum cannot exceed the number of options (${optionCount}).`);
+  if (min != null && max != null && min > max) problems.push('The minimum cannot exceed the maximum.');
+  if (max != null && max < correctCount) problems.push(`More options are marked correct (${correctCount}) than the maximum allows, so full marks are unreachable unless an accepted set fits.`);
+  if (min != null && min > correctCount && correctCount > 0) problems.push(`Fewer options are marked correct (${correctCount}) than the minimum requires.`);
+  return (
+    <fieldset className="grid gap-2 rounded-[5px] border border-line p-3">
+      <legend className="px-1 text-sm font-medium">Selection limits (optional)</legend>
+      <p className="text-xs text-mute">
+        Limit how many options a student may choose, for example &ldquo;choose at most 2&rdquo;. Answers above the maximum are rejected when the
+        student saves them. Answers below the minimum are accepted and marked like any other answer; the minimum is shown to the student as guidance.
+      </p>
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="field" style={{ width: 130 }}>
+          <span className="field-label">At least</span>
+          <input className="input" type="number" min={1} max={optionCount} value={min ?? ''} aria-label="Minimum selections" onChange={(e) => set('min_selections', e.target.value)} />
+        </label>
+        <label className="field" style={{ width: 130 }}>
+          <span className="field-label">At most</span>
+          <input className="input" type="number" min={1} max={optionCount} value={max ?? ''} aria-label="Maximum selections" onChange={(e) => set('max_selections', e.target.value)} />
+        </label>
+      </div>
+      {problems.map((m) => <p key={m} className="field-error" role="alert">{m}</p>)}
+    </fieldset>
   );
 }

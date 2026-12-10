@@ -11,6 +11,7 @@ authenticate, validate the request shape and delegate to ``services``.
     PUT  attempts/<id>/responses/<qkey>     autosave one answer
     POST attempts/<id>/navigate             {question_key, op_id}
     POST attempts/<id>/finish-section       {section_id}
+    POST attempts/<id>/select-sections      {section_ids}
     POST attempts/<id>/submit               {op_id?}
     GET  attempts/<id>/receipt
 """
@@ -118,6 +119,16 @@ class FinishSectionView(StudentView):
     def post(self, request, pk):
         data = _validated(FinishSectionSerializer, request)
         return Response(services.finish_section(request.user, pk, session_token(request), data["section_id"]))
+
+
+class SelectSectionsSerializer(serializers.Serializer):
+    section_ids = serializers.ListField(child=serializers.CharField(max_length=64), allow_empty=False, max_length=100)
+
+
+class SelectSectionsView(StudentView):
+    def post(self, request, pk):
+        data = _validated(SelectSectionsSerializer, request)
+        return Response(services.select_sections(request.user, pk, session_token(request), list(data["section_ids"])))
 
 
 class SubmitView(StudentView):

@@ -58,7 +58,7 @@ function rulesText(rules: unknown): string {
 
 /** What the student submitted. */
 export function StudentAnswer({ q }: { q: ReviewQuestion }) {
-  const payload = q.response.payload as Payload;
+  const payload = (q.response?.payload ?? null) as Payload;
   if (!payload) return <None />;
   const d = q.definition;
   switch (q.type) {
@@ -116,7 +116,7 @@ export function StudentAnswer({ q }: { q: ReviewQuestion }) {
 
 /** The answer key, mapped to the labels this student saw. */
 export function CorrectAnswer({ q }: { q: ReviewQuestion }) {
-  const key = q.answer_key as Record<string, unknown>;
+  const key = (q.answer_key ?? {}) as Record<string, unknown>;
   const d = q.definition;
   switch (q.type) {
     case 'mcq':

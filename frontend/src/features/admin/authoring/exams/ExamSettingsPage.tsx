@@ -7,8 +7,12 @@ import { ApiError, errorMessage } from '@/lib/api';
 import { examApi } from '../client';
 import { MarkdownField } from '../editor/MarkdownField';
 import { SaveStatus } from '../editor/common';
-import { TIMING_LABELS, describeSchedule, fromLocalInput, toLocalInput, userTimeZone } from '../timing';
+import { TIMING_LABELS, describeExtras, describeSchedule, fromLocalInput, toLocalInput, userTimeZone } from '../timing';
 import type { Exam, ExamPolicies, TimingMode, Tree } from '../types';
+import { AccommodationsPanel } from './AccommodationsPanel';
+import { AttemptsSection, ChoiceSection, FullscreenField, SectionsSection } from './PolicySections';
+import { DEFAULT_ATTEMPTS, DEFAULT_SECTIONS, liveChoice } from './policySupport';
+import { SaveTemplateDialog } from './SaveTemplateDialog';
 
 interface Form {
   title: string;
@@ -22,6 +26,7 @@ interface Form {
   latest_start_at: string;
   allow_shortened_attempts: boolean;
   sectional_timing: boolean;
+  hard_close: boolean;
   policies: ExamPolicies;
 }
 
@@ -37,7 +42,14 @@ const toForm = (e: Exam): Form => ({
   latest_start_at: toLocalInput(e.latest_start_at),
   allow_shortened_attempts: e.allow_shortened_attempts,
   sectional_timing: e.sectional_timing,
-  policies: e.policies,
+  hard_close: Boolean(e.hard_close),
+  policies: {
+    ...e.policies,
+    attempts: { ...DEFAULT_ATTEMPTS, ...(e.policies.attempts ?? {}) },
+    sections: { ...DEFAULT_SECTIONS, ...(e.policies.sections ?? {}) },
+    section_choice: e.policies.section_choice ?? null,
+    question_timer_seconds: e.policies.question_timer_seconds ?? null,
+  },
 });
 
 const minutes = (s: string): number | null => (s.trim() === '' || Number.isNaN(Number(s)) ? null : Math.round(Number(s) * 60));
@@ -52,7 +64,8 @@ function toBody(f: Form, revision: number) {
     timing_mode: mode,
     duration_seconds: mode === 'untimed' || f.sectional_timing ? null : minutes(f.duration_min),
     opens_at: fromLocalInput(f.opens_at),
-    closes_at: mode === 'window' || mode === 'untimed' ? fromLocalInput(f.closes_at) : null,
+    closes_at: fromLocalInput(f.closes_at),
+    hard_close: mode === 'untimed' ? false : f.hard_close,
     late_entry_seconds: mode === 'global' ? minutes(f.late_entry_min) ?? 0 : null,
     latest_start_at: mode === 'individual' ? fromLocalInput(f.latest_start_at) : null,
     allow_shortened_attempts: mode === 'window' ? f.allow_shortened_attempts : false,
@@ -70,6 +83,9 @@ export default function ExamSettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [state, setState] = useState<'saved' | 'dirty' | 'saving' | 'error' | 'conflict'>('saved');
   const [message, setMessage] = useState<string | null>(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
+  const [info, setInfo] = useState<string | null>(null);
+  const [resetKey, setResetKey] = useState(0);
 
   const load = async () => {
     try {
@@ -113,7 +129,9 @@ export default function ExamSettingsPage() {
     setState('saving');
     setMessage(null);
     try {
-      const saved = await examApi.patch(examId, toBody(form, exam.draft_revision));
+      const body = toBody(form, exam.draft_revision);
+      body.policies = { ...body.policies, section_choice: liveChoice(body.policies, tree) ?? null };
+      const saved = await examApi.patch(examId, body);
       setExam(saved);
       setForm(toForm(saved));
       setState('saved');
@@ -147,8 +165,9 @@ export default function ExamSettingsPage() {
       <div className="sticky top-0 z-10 border-b border-line bg-paper/95">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-5 py-2">
           <SaveStatus state={state} error={message} onRetry={() => void save()} onReload={() => void load()} />
-          <div className="flex gap-2">
-            <button type="button" className="btn" disabled={state === 'saved' || state === 'saving'} onClick={() => { setForm(toForm(exam)); setState('saved'); setMessage(null); }}>Discard changes</button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="btn" disabled={state !== 'saved'} title={state === 'saved' ? 'Keep this structure and these policies for new examinations' : 'Save the settings first: only saved settings go into a template'} onClick={() => setTemplateOpen(true)}>Save as template…</button>
+            <button type="button" className="btn" disabled={state === 'saved' || state === 'saving'} onClick={() => { setForm(toForm(exam)); setState('saved'); setMessage(null); setResetKey((k) => k + 1); }}>Discard changes</button>
             <button type="button" className="btn btn-primary" disabled={readOnly || state === 'saved' || state === 'saving' || state === 'conflict'} onClick={() => void save()}>Save settings</button>
           </div>
         </div>
@@ -159,6 +178,7 @@ export default function ExamSettingsPage() {
           <p className="notice notice-info">Changes here apply to the draft. The published version stays as it was until you publish again from the Summary{exam.counts.attempts ? ' (not possible once students have started)' : ''}.</p>
         )}
         {message && state !== 'dirty' && state !== 'saved' && <ErrorNotice message={message} />}
+        {info && <p className="notice notice-success" role="status">{info}</p>}
 
         <fieldset disabled={readOnly} className="grid gap-4 border-0 p-0">
           <legend className="mb-2 text-lg font-semibold">Details</legend>
@@ -219,8 +239,31 @@ export default function ExamSettingsPage() {
           )}
           <p className="rounded border border-line bg-sheet px-3 py-2 text-sm" aria-live="polite">
             <span className="font-medium">In plain terms: </span>
-            {describeSchedule(scheduleExam, form.sectional_timing ? sectionMinutes.total : undefined)}
+            {describeSchedule(scheduleExam, form.sectional_timing ? sectionMinutes.total : undefined)}{' '}
+            {describeExtras(scheduleExam, {
+              hardClose: form.hard_close && timed,
+              maxAttempts: form.policies.attempts?.max_attempts,
+              cooldownMinutes: form.policies.attempts?.cooldown_minutes,
+              carryForward: form.policies.sections?.unused_time === 'carry_forward',
+              earlyFinish: form.policies.sections?.early_finish,
+              questionTimerSeconds: form.policies.question_timer_seconds,
+              choose: form.policies.section_choice?.choose,
+            })}
           </p>
+          {timed && (
+            <div className="grid gap-3">
+              <Checkbox
+                label="Hard close at the closing time"
+                hint="Nothing may run past the closing time: not a late start, a retake, or an accommodation's extra time. Without it, extra time can carry an individual attempt beyond the window. Closing the examination manually always ends everything."
+                checked={form.hard_close}
+                onChange={(v) => set({ hard_close: v })}
+              />
+              {(form.hard_close || mode === 'window' || form.closes_at) && mode !== 'window' && (
+                <TextField label="Closing time" type="datetime-local" className="max-w-xs" hint={form.hard_close ? 'Required for a hard close.' : undefined} value={form.closes_at} onChange={(e) => set({ closes_at: e.target.value })} />
+              )}
+              {form.hard_close && !form.closes_at && <p className="notice notice-warning">A hard close needs a closing time{mode === 'window' ? ' (set “Closes at” above)' : ''}.</p>}
+            </div>
+          )}
         </fieldset>
 
         <fieldset disabled={readOnly} className="grid gap-4 border-0 p-0">
@@ -245,6 +288,18 @@ export default function ExamSettingsPage() {
         </fieldset>
 
         <fieldset disabled={readOnly} className="grid gap-4 border-0 p-0">
+          <AttemptsSection policies={form.policies} timing={mode} onChange={(p) => set({ policies: p })} />
+        </fieldset>
+
+        <fieldset disabled={readOnly} className="grid gap-4 border-0 p-0">
+          <SectionsSection key={resetKey} policies={form.policies} timing={mode} sectional={form.sectional_timing && timed} onChange={(p) => set({ policies: p })} />
+        </fieldset>
+
+        <fieldset disabled={readOnly} className="grid gap-4 border-0 p-0">
+          <ChoiceSection policies={form.policies} tree={tree} onChange={(p) => set({ policies: p })} />
+        </fieldset>
+
+        <fieldset disabled={readOnly} className="grid gap-4 border-0 p-0">
           <legend className="mb-2 text-lg font-semibold">Integrity</legend>
           <div className="grid gap-3 sm:grid-cols-2">
             <TextField label="Tab switches allowed" type="number" min={0} max={100} value={String(form.policies.integrity.tab_switch_limit)} onChange={(e) => setPolicy('integrity', { tab_switch_limit: Number(e.target.value) })} />
@@ -253,6 +308,7 @@ export default function ExamSettingsPage() {
               <option value="auto_submit">Submit the attempt automatically</option>
             </SelectField>
           </div>
+          <FullscreenField policies={form.policies} onChange={(p) => set({ policies: p })} />
           <p className="text-xs text-mute">Browser-based checks are not tamper-proof; they are records for review, not proof of misconduct.</p>
         </fieldset>
 
@@ -266,7 +322,9 @@ export default function ExamSettingsPage() {
             <option value="scientific">Scientific</option>
           </SelectField>
         </fieldset>
+        <AccommodationsPanel examId={exam.id} readOnly={readOnly} hardClose={Boolean(exam.hard_close)} closesAt={exam.closes_at} />
       </main>
+      <SaveTemplateDialog open={templateOpen} examId={exam.id} defaultName={`${exam.title} (template)`} onClose={() => setTemplateOpen(false)} onSaved={(n) => setInfo(`Template “${n}” saved. Choose it when creating a new examination.`)} />
     </div>
   );
 }

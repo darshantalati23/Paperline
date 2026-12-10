@@ -233,3 +233,20 @@ def test_settings_patch_detects_concurrent_edits(client, admin):
     bad_policy = client.patch(f"/api/admin/exams/{exam.id}", {"policies": {"navigation": {"mode": "teleport"}}},
                               format="json")
     assert bad_policy.status_code == 400
+
+
+def test_numerical_precision_hint_reaches_the_student_paper_without_the_key(admin):
+    exam = services.create_exam(title="Hint", template_key="custom", actor=admin)
+    exam.opens_at = timezone.now() - timedelta(hours=1)
+    exam.closes_at = timezone.now() + timedelta(days=1)
+    exam.save()
+    q = Question.objects.create(
+        type="numerical", content_md="g?", definition={},
+        answer_key={"accepted": [{"type": "significant_figures", "value": "9.807", "figures": 3, "mode": "round"}]},
+        solution_md="s", preset_version=GradingPreset.objects.get(key="numerical-no-penalty").latest_version(),
+    )
+    services.add_items(exam, exam.nodes.get(), [q.id])
+    version = services.publish(exam.id, admin)
+    paper = build_paper(student_view(version.snapshot), default_ordering(version.snapshot))
+    hint = paper["questions"][str(q.id)]["definition"]["answer_format_hint"]
+    assert "3 significant figures" in hint and "9.8" not in hint

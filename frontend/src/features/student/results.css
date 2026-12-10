@@ -1,0 +1,94 @@
+/*
+ * Student results experience: tabs, timeline strip, recommendations, appeals and the print report.
+ * Everything is prefixed `stu-` like student.css.
+ */
+
+.stu-wide { max-width: 1120px; }
+.stu-first { margin-top: 18px; }
+.stu-defn { margin: 6px 0 0; font-size: var(--text-xs); color: var(--color-ink-mute); max-width: 80ch; }
+.stu-defn-cell { font-size: var(--text-xs); color: var(--color-ink-soft); min-width: 220px; }
+.stu-notice { margin: 12px 0; }
+.stu-print-only { display: none; }
+.stu-bullets { margin: 4px 0 0; padding-left: 18px; }
+
+/* --- Tabs (a nav of links, not an ARIA tablist) ------------------------------------------ */
+.stu-tabs { margin-top: 0; border-bottom: 1px solid var(--color-line-strong); overflow-x: auto; scrollbar-width: thin; }
+.stu-tabs ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 4px; min-width: max-content; }
+.stu-tab {
+  display: inline-block; padding: 10px 12px; font-size: var(--text-sm); font-weight: 500; color: var(--color-ink-soft);
+  text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap;
+}
+.stu-tab:hover { color: var(--color-ink); }
+.stu-tab[aria-current="page"] { color: var(--color-forest); border-bottom-color: var(--color-forest); font-weight: 600; }
+.stu-tab-note { font-weight: 400; color: var(--color-ink-mute); font-size: var(--text-xs); }
+.stu-tab-body { padding-top: 6px; min-width: 0; }
+
+/* --- Recommendations ---------------------------------------------------------------------- */
+.stu-rec-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-line); }
+.stu-rec { padding: 10px 0; border-bottom: 1px solid var(--color-line); }
+.stu-rec-title { font-weight: 600; }
+.stu-rec-sev { margin-left: 8px; font-size: var(--text-xs); font-weight: 500; color: var(--color-ink-mute); text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* --- Timeline strip ------------------------------------------------------------------------ */
+.stu-timeline { margin-top: 6px; }
+.stu-timeline-bands, .stu-timeline-track { position: relative; width: 100%; }
+.stu-timeline-bands { height: 22px; }
+.stu-timeline-band {
+  position: absolute; top: 0; height: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 6px;
+  font-size: var(--text-xs); line-height: 20px; color: var(--color-ink-soft); border-left: 2px solid var(--color-ink); background: var(--color-wash);
+}
+.stu-timeline-track { height: 40px; border: 1px solid var(--color-line-strong); background: var(--color-white); border-radius: var(--radius-sm); overflow: hidden; }
+.stu-timeline-block {
+  position: absolute; top: 0; bottom: 0; background: var(--color-forest); color: var(--color-white); border-right: 1px solid var(--color-white);
+  font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.stu-timeline-block.is-revisit { background: #7f9a91; }
+.stu-timeline-offline {
+  position: absolute; bottom: 0; height: 8px; background: repeating-linear-gradient(135deg, #8a3a31 0 3px, #fff 3px 6px);
+}
+.stu-timeline-scale { display: flex; justify-content: space-between; margin-top: 2px; font-size: var(--text-xs); color: var(--color-ink-mute); }
+
+/* --- Solutions ------------------------------------------------------------------------------ */
+.stu-q-time { margin: 8px 0 0; font-size: var(--text-xs); color: var(--color-ink-soft); }
+.stu-q-actions { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.stu-appeal-form { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 560px; padding: 12px; border: 1px solid var(--color-line-strong); border-radius: var(--radius-md); background: var(--color-sheet); }
+.stu-appeals { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.stu-appeals li { padding: 8px 12px; border-left: 3px solid var(--color-line-strong); background: var(--color-sheet); }
+.stu-answer-box.text-sm { margin: 0; }
+
+@media (max-width: 640px) {
+  .stu-tab { padding: 10px 9px; }
+  .stu-timeline-band { font-size: 10px; }
+}
+
+/* --- Print: result report and solutions report -------------------------------------------- */
+@media print {
+  @page { margin: 16mm 14mm; }
+  html, body { background: #fff !important; color: #000 !important; }
+  body { font-size: 11pt; }
+  .app-nav, .stu-noprint, .stu-tabs, .stu-review-aside, .btn, .stu-filters { display: none !important; }
+  .app-main { max-width: none; padding: 0; }
+  .stu-result, .stu-page, .stu-doc { max-width: none; }
+  .stu-print-only { display: block; }
+  .stu-print-tab { margin: 14px 0 4px; font-size: 14pt; }
+  .stu-result-head { border-bottom: 2px solid #000; }
+  .stu-review { display: block; }
+  .stu-review-main { max-width: none; }
+  a { color: #000; text-decoration: none; }
+  .table-wrap, .table, .table th, .table td, .stu-notice, .notice, .stu-answer-box, .stu-solution, .stu-details, .stu-appeals li {
+    border-color: #777 !important; background: #fff !important; color: #000 !important; box-shadow: none !important;
+  }
+  .table-wrap { overflow: visible; }
+  .table thead { display: table-header-group; }
+  .table tr, .stu-rec, .stu-stat { break-inside: avoid; }
+  .stu-block { break-inside: auto; margin-top: 16px; }
+  .stu-block > h2, .stu-sec-head { break-after: avoid; }
+  .stu-q { break-inside: avoid-page; page-break-before: always; padding: 0 0 12px; border-bottom: 0; }
+  .stu-q-wrap:first-of-type .stu-q, .stu-sec-head + .stu-q { page-break-before: auto; }
+  .stu-class, .tag, .stu-nav-item { border: 1px solid #000 !important; background: #fff !important; color: #000 !important; }
+  .stu-solution { border-left: 3px solid #000; }
+  .stu-timeline-block { background: #333 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .stu-timeline-block.is-revisit { background: #888 !important; }
+  .stu-details > * { display: block; }
+  .stu-passage > * { display: block; }
+}

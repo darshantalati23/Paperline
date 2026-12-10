@@ -9,12 +9,15 @@ the bytes with Pillow, which also rejects truncated or malformed files and
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import io
 import uuid
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.db import connection
 from PIL import Image, UnidentifiedImageError
 
 from apps.common.errors import validation_error
@@ -51,11 +54,61 @@ def inspect_image(data: bytes) -> tuple[str, str, int, int]:
     return content_type, ext, width, height
 
 
+class WrittenFiles:
+    """Files newly written to storage while a transaction runs, so a rollback can remove them."""
+
+    def __init__(self) -> None:
+        self.files: list[tuple[object, str]] = []  # (storage, name)
+
+    def add(self, storage, name: str) -> None:
+        self.files.append((storage, name))
+
+    def discard_all(self) -> int:
+        removed = 0
+        for storage, name in self.files:
+            try:
+                storage.delete(name)
+                removed += 1
+            except Exception:  # best effort; the cleanup command catches leftovers
+                pass
+        self.files.clear()
+        return removed
+
+
+_tracker: contextvars.ContextVar[WrittenFiles | None] = contextvars.ContextVar("asset_file_tracker", default=None)
+
+
+@contextmanager
+def track_written_files():
+    """Collect the files ``store_image`` creates inside the block.
+
+    Use around a database transaction that stores images::
+
+        with track_written_files() as written:
+            try:
+                with transaction.atomic(): ...
+            except BaseException:
+                written.discard_all()
+                raise
+    """
+    tracker = WrittenFiles()
+    token = _tracker.set(tracker)
+    try:
+        yield tracker
+    finally:
+        _tracker.reset(token)
+
+
 def store_image(data: bytes, original_name: str, uploaded_by=None) -> Asset:
     """Validate and persist an image, re-using an identical existing upload by hash."""
     content_type, ext, width, height = inspect_image(data)
     digest = hashlib.sha256(data).hexdigest()
-    existing = Asset.objects.filter(sha256=digest, size=len(data)).first()
+    existing = Asset.objects.filter(sha256=digest, size=len(data))
+    if connection.in_atomic_block:
+        # Hold a row lock until the surrounding transaction ends so the orphan
+        # cleanup (which skips locked rows) cannot delete the file under us.
+        existing = existing.select_for_update()
+    existing = existing.first()
     if existing:
         return existing
     asset = Asset(
@@ -69,7 +122,14 @@ def store_image(data: bytes, original_name: str, uploaded_by=None) -> Asset:
     )
     # Random stored filename: never derived from user input.
     asset.file.save(f"{uuid.uuid4().hex}.{ext}", ContentFile(data), save=False)
-    asset.save()
+    tracker = _tracker.get()
+    if tracker is not None:
+        tracker.add(asset.file.storage, asset.file.name)
+    try:
+        asset.save()
+    except BaseException:
+        asset.file.storage.delete(asset.file.name)  # never leave a file without a row
+        raise
     return asset
 
 

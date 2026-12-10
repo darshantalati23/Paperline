@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { calculate, type AngleMode } from '../logic/calculator';
+import { useReducer, useRef } from 'react';
+import { calcReducer, initialCalc } from '../logic/calculatorState';
 
 /**
  * Docked calculator. Input is parsed by our own evaluator (logic/calculator),
@@ -29,41 +29,19 @@ const SCI: Btn[] = [
 ];
 
 export function Calculator({ variant, onClose }: { variant: 'basic' | 'scientific'; onClose: () => void }) {
-  const [expr, setExpr] = useState('');
-  const [out, setOut] = useState<{ text: string; error: boolean }>({ text: '0', error: false });
-  const [angle, setAngle] = useState<AngleMode>('deg');
-  const [memory, setMemory] = useState(0);
-  const justEvaluated = useRef(false);
+  const [state, dispatch] = useReducer(calcReducer, initialCalc);
+  const { expr, out, angle, memory } = state;
   const inputRef = useRef<HTMLInputElement>(null);
-
-  function evalNow(): number | null {
-    const r = calculate(expr, angle);
-    if (r.ok) {
-      setOut({ text: r.text, error: false });
-      setExpr(r.text);
-      justEvaluated.current = true;
-      return r.value;
-    }
-    setOut({ text: r.text, error: true });
-    return null;
-  }
 
   function press(b: Btn) {
     switch (b.action) {
-      case 'clear': setExpr(''); setOut({ text: '0', error: false }); return;
-      case 'back': setExpr((e) => e.slice(0, -1)); return;
-      case 'eval': if (expr.trim()) evalNow(); return;
-      case 'mc': setMemory(0); return;
-      case 'mr': setExpr((e) => e + String(memory)); return;
-      case 'mplus': { const v = expr.trim() ? calculate(expr, angle) : null; if (v?.ok) setMemory((m) => m + v.value); return; }
-      case 'mminus': { const v = expr.trim() ? calculate(expr, angle) : null; if (v?.ok) setMemory((m) => m - v.value); return; }
+      case 'clear': dispatch({ type: 'clear' }); return;
+      case 'back': dispatch({ type: 'back' }); return;
+      case 'eval': dispatch({ type: 'eval' }); return;
+      case 'mc': case 'mr': case 'mplus': case 'mminus': dispatch({ type: b.action }); return;
       default: break;
     }
-    const ins = b.insert ?? '';
-    // After "=", typing a digit starts a fresh calculation; an operator continues from the result.
-    if (justEvaluated.current && /^[0-9.π(]|^sqrt|^[a-z]/.test(ins)) setExpr(ins);
-    else setExpr((e) => e + ins);
-    justEvaluated.current = false;
+    dispatch({ type: 'insert', text: b.insert ?? '' });
     inputRef.current?.focus();
   }
 
@@ -80,7 +58,7 @@ export function Calculator({ variant, onClose }: { variant: 'basic' | 'scientifi
         <div className="cbt-calc-mode" role="group" aria-label="Angle unit">
           <span>Angle:</span>
           {(['deg', 'rad'] as const).map((m) => (
-            <button key={m} type="button" className="cbt-mini" aria-pressed={angle === m} style={angle === m ? { background: 'var(--color-cbt-blue)', color: '#fff' } : undefined} onClick={() => setAngle(m)}>
+            <button key={m} type="button" className="cbt-mini" aria-pressed={angle === m} style={angle === m ? { background: 'var(--color-cbt-blue)', color: '#fff' } : undefined} onClick={() => dispatch({ type: 'angle', mode: m })}>
               {m === 'deg' ? 'Degrees' : 'Radians'}
             </button>
           ))}
@@ -95,9 +73,9 @@ export function Calculator({ variant, onClose }: { variant: 'basic' | 'scientifi
           inputMode="text"
           autoComplete="off"
           spellCheck={false}
-          onChange={(e) => { setExpr(e.target.value); justEvaluated.current = false; }}
+          onChange={(e) => dispatch({ type: 'edit', text: e.target.value })}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') { e.preventDefault(); if (expr.trim()) evalNow(); }
+            if (e.key === 'Enter') { e.preventDefault(); dispatch({ type: 'eval' }); }
             if (e.key === 'Escape') onClose();
           }}
         />

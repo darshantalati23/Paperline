@@ -45,6 +45,20 @@ class EventKind(models.TextChoices):
     CLIENT_ONLINE = "client_online"
     INSTRUCTIONS_OPENED = "instructions_opened"
     CALCULATOR_OPENED = "calculator_opened"
+    # --- V2 (docs/V2-CONTRACTS.md) ---------------------------------------
+    HEARTBEAT = "heartbeat"  # bounded foreground presence signal (max 1 / 15 s)
+    INSTRUCTIONS_CLOSED = "instructions_closed"
+    CALCULATOR_CLOSED = "calculator_closed"
+    FOCUS_LOST = "focus_lost"
+    FOCUS_GAINED = "focus_gained"
+    FULLSCREEN_EXIT = "fullscreen_exit"
+    FULLSCREEN_ENTER = "fullscreen_enter"
+    ATTEMPT_PAUSED = "attempt_paused"
+    ATTEMPT_UNPAUSED = "attempt_unpaused"
+    DEADLINE_ADJUSTED = "deadline_adjusted"
+    SECTIONS_SELECTED = "sections_selected"
+    QUESTION_TIMER_EXPIRED = "question_timer_expired"
+    ANNOUNCEMENT_SEEN = "announcement_seen"
 
 
 # Kinds a browser may report through POST attempts/{id}/events. Everything
@@ -56,6 +70,14 @@ CLIENT_SAFE_KINDS = frozenset(
         EventKind.CLIENT_ONLINE,
         EventKind.INSTRUCTIONS_OPENED,
         EventKind.CALCULATOR_OPENED,
+        # V2: focus / fullscreen / overlay / announcement signals (docs/V2-CONTRACTS.md §5).
+        EventKind.INSTRUCTIONS_CLOSED,
+        EventKind.CALCULATOR_CLOSED,
+        EventKind.FOCUS_LOST,
+        EventKind.FOCUS_GAINED,
+        EventKind.FULLSCREEN_EXIT,
+        EventKind.FULLSCREEN_ENTER,
+        EventKind.ANNOUNCEMENT_SEEN,
     }
 )
 
@@ -82,3 +104,22 @@ class AttemptEvent(AppendOnlyModel):
                 name="uniq_client_event_per_attempt",
             )
         ]
+
+
+class Announcement(AppendOnlyModel):
+    """A message an administrator sends to everybody sitting an examination.
+
+    Append-only: an announcement is never edited or withdrawn, so the record of
+    what students were told stays truthful. Students receive announcements
+    created at or after the start of their attempt."""
+
+    exam = models.ForeignKey("exams.Exam", on_delete=models.CASCADE, related_name="announcements")
+    message = models.CharField(max_length=500)
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(default=_server_now, db_index=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["exam", "created_at"])]

@@ -23,10 +23,12 @@ function useDraft(initial: string, external: string) {
 }
 
 export function NumericInput({ question, payload, disabled, onChange }: InputProps) {
-  const def = question.definition as NumericalDefinition;
+  const def = question.definition as NumericalDefinition & { answer_format_hint?: string };
   const external = payload && 'value' in payload && typeof payload.value === 'string' ? payload.value : '';
   const { text, setText, emitted } = useDraft(external, external);
   const errorId = useId();
+  // Precision rules ("Give your answer to 3 significant figures.") when the question payload exposes a hint.
+  const precisionHint = typeof def.answer_format_hint === 'string' && def.answer_format_hint.trim() ? def.answer_format_hint.trim() : null;
   const error = validateNumeric(text, !!def.integer_only);
 
   return (
@@ -58,7 +60,10 @@ export function NumericInput({ question, payload, disabled, onChange }: InputPro
       {error ? (
         <span id={errorId} className="cbt-ferror" role="alert">{error} This entry has not been saved.</span>
       ) : (
-        <span className="cbt-hint">{def.integer_only ? 'Whole number.' : 'Decimal numbers are accepted.'}</span>
+        <span className="cbt-hint">
+          {precisionHint ?? (def.integer_only ? 'Whole number.' : 'Decimal numbers are accepted.')}
+          {precisionHint && ' Type the number exactly as you want it read, including any trailing zeros.'}
+        </span>
       )}
     </div>
   );

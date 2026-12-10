@@ -16,6 +16,7 @@ urlpatterns = [
     path("attempts/<uuid:pk>/responses/<str:qkey>", views.ResponseView.as_view()),
     path("attempts/<uuid:pk>/navigate", views.NavigateView.as_view()),
     path("attempts/<uuid:pk>/finish-section", views.FinishSectionView.as_view()),
+    path("attempts/<uuid:pk>/select-sections", views.SelectSectionsView.as_view()),
     path("attempts/<uuid:pk>/submit", views.SubmitView.as_view()),
     path("attempts/<uuid:pk>/receipt", views.ReceiptView.as_view()),
     # Telemetry (events, visibility) lives in the integrity module; it is mounted here

@@ -1,7 +1,7 @@
 /* Authoring studio layout. Kept in the components layer so utilities still win. */
 @layer components {
   .au-studio { display: flex; flex-direction: column; height: calc(100vh - var(--app-nav-h)); min-height: 520px; }
-  .au-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 290px minmax(0, 1fr) 330px; }
+  .au-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 330px minmax(0, 1fr) 330px; }
   .au-pane { position: relative; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .au-pane-tree { border-right: 1px solid var(--color-line); background: var(--color-sheet); }
   .au-pane-grading { border-left: 1px solid var(--color-line); background: var(--color-sheet); }
@@ -31,6 +31,13 @@
   .au-dropzone.over { border-color: var(--color-forest); background: var(--color-forest-tint); }
   .au-errdot { display: inline-flex; align-items: center; gap: 2px; color: var(--color-danger); font-weight: 600; font-size: var(--text-xs); }
 
+  .au-check { flex: none; width: 15px; height: 15px; margin: 0 2px; accent-color: var(--color-forest); cursor: pointer; }
+  .au-chips { display: flex; flex-wrap: wrap; gap: 3px; list-style: none; margin: 0; padding: 0 0 0 22px; flex-basis: 100%; }
+  .au-chip { display: inline-flex; align-items: center; gap: 2px; font-size: 10.5px; line-height: 1.5; padding: 0 5px; border: 1px solid var(--color-line-strong); border-radius: 3px; color: var(--color-ink-soft); background: var(--color-white); white-space: nowrap; }
+  .au-chip-pin { color: var(--color-forest); border-color: var(--color-forest); }
+  .au-node-head { flex-wrap: wrap; }
+  .au-q-meta { flex-wrap: wrap; }
+
   /* editor */
   .au-opt { display: grid; grid-template-columns: auto 22px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 8px; border: 1px solid var(--color-line); border-radius: 5px; background: var(--color-white); }
   .au-opt.correct { border-color: var(--color-forest); background: #f6faf8; }
@@ -48,12 +55,14 @@
   .au-truth th, .au-truth td { padding: 3px 6px; border-bottom: 1px solid var(--color-line); text-align: left; }
   .au-truth th { background: var(--color-wash); position: sticky; top: 0; }
 
+  .au-bulk { position: sticky; top: 0; z-index: 6; }
   .au-drawer-btn { display: none; }
 
   /* tablet: tree becomes a drawer, grading goes below the editor */
   @media (max-width: 1099px) {
     .au-panes { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
     .au-pane { overflow: visible; }
+    .au-bulk { position: static; }
     .au-pane-grading { border-left: 0; border-top: 1px solid var(--color-line); }
     .au-pane-tree { border-right: 0; border-bottom: 1px solid var(--color-line); }
     .au-pane-tree[data-open="false"] { display: none; }

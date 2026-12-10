@@ -18,10 +18,14 @@ export interface Draft {
   placements: Record<string, Placement>;
   duplicates: Record<string, DupChoice | undefined>;
   presets: Record<string, PresetChoice | undefined>;
+  /** Archive question ids the admin unticked (selective import). Everything else is imported. */
+  excluded: Record<string, true>;
+  /** Honour "verified" marks in a non-AI archive (otherwise everything arrives unverified). */
+  trustVerification: boolean;
 }
 
 export const emptyDraft = (title: string): Draft => ({
-  mode: 'new_exam', title, targetId: '', nodes: {}, placements: {}, duplicates: {}, presets: {},
+  mode: 'new_exam', title, targetId: '', nodes: {}, placements: {}, duplicates: {}, presets: {}, excluded: {}, trustVerification: false,
 });
 
 export const KEY_RE = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
@@ -30,31 +34,61 @@ export function presetsNeedingResolution(job: ImportJob): PresetStatus[] {
   return (job.conflicts?.presets ?? []).filter((p) => p.needs_resolution);
 }
 
+export function allQuestions(job: ImportJob): QuestionEntry[] {
+  const out: QuestionEntry[] = [];
+  const visit = (n: TreeNode) => {
+    for (const { q } of walkQuestions(n.entries)) out.push(q);
+    for (const s of n.subsections ?? []) visit(s);
+  };
+  for (const s of job.tree?.sections ?? []) visit(s);
+  return out;
+}
+
+export const selectedIds = (draft: Draft, job: ImportJob): string[] => allQuestions(job).filter((q) => !draft.excluded[q.id]).map((q) => q.id);
+
+/** Presets whose decision matters: only those used by a question that will actually be created. */
+export function neededPresets(draft: Draft, job: ImportJob): PresetStatus[] {
+  const used = new Set<string>();
+  for (const q of allQuestions(job)) {
+    const dup = draft.duplicates[q.id];
+    if (draft.excluded[q.id] || dup === 'skip' || dup === 'use_existing') continue;
+    if (q.preset) used.add(q.preset);
+  }
+  return presetsNeedingResolution(job).filter((p) => used.has(p.ref));
+}
+
 export function buildPayload(draft: Draft, job: ImportJob): Record<string, unknown> {
   const duplicates: Record<string, string> = {};
   for (const [id, choice] of Object.entries(draft.duplicates)) if (choice) duplicates[id] = choice;
   const preset_resolutions: Record<string, string> = {};
-  for (const p of presetsNeedingResolution(job)) {
+  for (const p of neededPresets(draft, job)) {
     const c = draft.presets[p.ref];
     if (c) preset_resolutions[p.ref] = c.kind === 'use_existing' ? 'use_existing' : `import_as:${c.key}`;
   }
+  const everything = selectedIds(draft, job);
+  const extra = {
+    ...(everything.length < allQuestions(job).length ? { include: { question_ids: everything } } : {}),
+    ...(draft.trustVerification ? { trust_verification: true } : {}),
+  };
   if (draft.mode === 'new_exam') {
-    return { mode: 'new_exam', ...(draft.title.trim() ? { title: draft.title.trim() } : {}), preset_resolutions, duplicates };
+    return { mode: 'new_exam', ...(draft.title.trim() ? { title: draft.title.trim() } : {}), preset_resolutions, duplicates, ...extra };
   }
   const placements: Record<string, unknown> = {};
   for (const [id, p] of Object.entries(draft.placements)) {
     if (p.action === 'default') continue;
     placements[id] = p.action === 'existing' ? { action: 'existing', node_id: p.node_id, ...(p.position != null ? { position: p.position } : {}) } : p;
   }
-  return { mode: 'merge', target_exam_id: draft.targetId, preset_resolutions, duplicates, nodes: draft.nodes, placements };
+  return { mode: 'merge', target_exam_id: draft.targetId, preset_resolutions, duplicates, nodes: draft.nodes, placements, ...extra };
 }
 
 export function unresolved(draft: Draft, job: ImportJob): string[] {
   const out: string[] = [];
+  if (selectedIds(draft, job).length === 0) out.push('Tick at least one question to import.');
   for (const d of job.conflicts?.duplicates ?? []) {
+    if (draft.excluded[d.question_id]) continue;
     if (!draft.duplicates[d.question_id]) out.push(`Choose what to do with the duplicate question "${d.title}" (${d.question_id}).`);
   }
-  for (const p of presetsNeedingResolution(job)) {
+  for (const p of neededPresets(draft, job)) {
     const c = draft.presets[p.ref];
     if (!c) out.push(`Resolve the grading preset conflict for ${p.ref}.`);
     else if (c.kind === 'import_as' && !KEY_RE.test(c.key)) out.push(`Enter a valid new key for ${p.ref} (lowercase letters, digits, "-" and "_").`);
@@ -123,6 +157,10 @@ export function summarise(draft: Draft, job: ImportJob): Summary {
         const placement = memberPlacement?.action === 'skip' ? memberPlacement : groupPlacement ?? memberPlacement;
         const skippedByPlacement = placement?.action === 'skip';
         const skippedByContainer = (!placement || placement.action === 'default') && container.action === 'skip';
+        if (draft.excluded[q.id]) {
+          s.skipped += 1;
+          continue;
+        }
         const dup = dupById.get(q.id);
         const dupChoice = dup ? draft.duplicates[q.id] : undefined;
         if (skippedByPlacement || skippedByContainer || dupChoice === 'skip') {
@@ -145,6 +183,6 @@ export function summarise(draft: Draft, job: ImportJob): Summary {
   for (const section of job.tree?.sections ?? []) visitNode(section, null);
 
   s.presetsCreated = (job.conflicts?.presets ?? []).filter((p) => p.status === 'new').length;
-  for (const p of presetsNeedingResolution(job)) if (draft.presets[p.ref]?.kind === 'import_as') s.presetsCreated += 1;
+  for (const p of neededPresets(draft, job)) if (draft.presets[p.ref]?.kind === 'import_as') s.presetsCreated += 1;
   return s;
 }

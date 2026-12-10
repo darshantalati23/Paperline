@@ -20,6 +20,12 @@ Rules implemented here
   subsection order; a subsection's questions).
 * Sections are never shuffled when sectional timing is on (they own time
   windows); ``policies.shuffle.subsections`` reorders subsections in a section.
+* Pools and variants (``settings.pool.draw``, ``ExamItem.variant_key``) are
+  resolved *before* shuffling and only the delivered questions enter
+  ``Attempt.ordering``: pinned items are always delivered, items sharing a
+  variant key are alternatives (one delivered), passage groups stay whole.
+  Everything is derived from one seed, persisted as ``ordering["seed"]``, so an
+  ordering can be reproduced from the snapshot and its seed.
 * Option order is shuffled when ``policies.shuffle.options`` is on and the
   question has ``shuffle_options``. Ordering-type questions are always
   scrambled and never presented in the authored (usually correct) order.
@@ -35,9 +41,105 @@ from apps.exams.snapshot import default_ordering
 SHUFFLE_OPTION_TYPES = ("mcq", "msq", "matching", "ordering")
 
 
-def _node_allows_shuffle(node: dict) -> bool:
+def _node_flag(node: dict) -> bool | None:
+    """Node-level shuffle override: True / False, or None to inherit."""
     settings = node.get("settings") or {}
-    return settings.get("shuffle") is not False and settings.get("questions") is not False
+    for key in ("shuffle", "questions"):
+        if settings.get(key) is not None:
+            return bool(settings[key])
+    return None
+
+
+def _node_allows_shuffle(node: dict) -> bool:
+    return _node_flag(node) is not False
+
+
+def _question_shuffle_enabled(node: dict, exam_flag: bool) -> bool:
+    """Exam flag overridden by the node (``shuffle: true`` opts a node in, ``false`` out)."""
+    flag = _node_flag(node)
+    return exam_flag if flag is None else flag
+
+
+def _subsection_shuffle_enabled(node: dict, exam_flag: bool) -> bool:
+    flag = _node_flag(node)
+    return exam_flag if flag is None else flag
+
+
+# --- Pools and variants -----------------------------------------------------------------
+
+
+def _slots(keys: list[str], questions: dict) -> list[dict]:
+    """Group authored keys into delivery slots: a passage block, a variant
+    group (alternatives) or a single question."""
+    slots: list[dict] = []
+    by_group: dict[str, dict] = {}
+    by_variant: dict[str, dict] = {}
+    for key in keys:
+        q = questions[key]
+        variant = q.get("variant_key") or ""
+        gid = q.get("group_id")
+        if variant:
+            slot = by_variant.get(variant)
+            if slot is None:
+                slot = {"kind": "variant", "alternatives": [], "size": 1}
+                by_variant[variant] = slot
+                slots.append(slot)
+            slot["alternatives"].append(key)
+        elif gid:
+            slot = by_group.get(gid)
+            if slot is None:
+                slot = {"kind": "block", "keys": [], "size": 0}
+                by_group[gid] = slot
+                slots.append(slot)
+            slot["keys"].append(key)
+            slot["size"] += 1
+        else:
+            slots.append({"kind": "single", "keys": [key], "size": 1})
+    for slot in slots:
+        members = slot["alternatives"] if slot["kind"] == "variant" else slot["keys"]
+        slot["pinned"] = any(questions[k].get("pin_position") for k in members)
+        slot["anchor"] = keys.index(members[0])
+    return slots
+
+
+def select_delivered(keys: list[str], node: dict, questions: dict, rng: random.Random) -> list[str]:
+    """Keys delivered from one node's own items (authored order preserved).
+
+    No ``pool`` and no variant keys: everything. Otherwise one alternative per
+    variant group, then a random choice of non-pinned slots until ``draw``
+    questions are delivered (pinned slots always are; a slot never straddles
+    the limit, so passage blocks stay whole)."""
+    settings = node.get("settings") or {}
+    draw = (settings.get("pool") or {}).get("draw")
+    if draw is None and not any(questions[k].get("variant_key") for k in keys):
+        return list(keys)
+    slots = _slots(keys, questions)
+    chosen: list[tuple[int, list[str]]] = []
+    optional: list[dict] = []
+    delivered = 0
+    for slot in slots:
+        if slot["kind"] == "variant":
+            alts = slot["alternatives"]
+            pinned_alts = [k for k in alts if questions[k].get("pin_position")]
+            slot["keys"] = [rng.choice(pinned_alts or alts)]
+        if slot["pinned"]:
+            chosen.append((slot["anchor"], slot["keys"]))
+            delivered += slot["size"]
+        else:
+            optional.append(slot)
+    if draw is None:
+        picked = optional
+    else:
+        order = optional[:]
+        rng.shuffle(order)
+        picked = []
+        for slot in order:
+            if delivered + slot["size"] <= draw:
+                picked.append(slot)
+                delivered += slot["size"]
+    chosen += [(slot["anchor"], slot["keys"]) for slot in picked]
+    chosen.sort(key=lambda pair: pair[0])
+    return [k for _, block in chosen for k in block]
 
 
 def _blocks(keys: list[str], questions: dict) -> list[list[str]]:
@@ -155,9 +257,15 @@ def _option_order(question: dict, shuffle_options: bool, rng: random.Random, bas
     return ids
 
 
-def generate_ordering(snapshot: dict, rng: random.Random | None = None) -> dict:
-    """Build ``Attempt.ordering`` (same shape as ``default_ordering``) for a new attempt."""
-    rng = rng or random.Random(secrets.randbits(128))
+def generate_ordering(snapshot: dict, rng: random.Random | None = None, seed: str | None = None) -> dict:
+    """Build ``Attempt.ordering`` (same shape as ``default_ordering``) for a new attempt.
+
+    ``seed`` (a string) fully determines pools, variants and shuffles; it is
+    generated when neither ``seed`` nor ``rng`` is given and stored in the
+    result as ``ordering["seed"]``."""
+    if rng is None:
+        seed = seed or secrets.token_hex(16)
+        rng = random.Random(seed)
     policies = snapshot["policies"]["shuffle"]
     sectional = bool(snapshot["timing"].get("sectional_timing"))
     questions = snapshot["questions"]
@@ -168,29 +276,39 @@ def generate_ordering(snapshot: dict, rng: random.Random | None = None) -> dict:
     for s_order in base["sections"]:
         node = section_nodes[s_order["id"]]
         subs_by_id = {sub["id"]: sub for sub in node["subsections"]}
-        direct = _shuffle_container(s_order["items"], node, questions, rng, policies["questions"])
+        direct_keys = select_delivered(s_order["items"], node, questions, rng)
+        direct = _shuffle_container(direct_keys, node, questions, rng, _question_shuffle_enabled(node, policies["questions"]))
         subs = []
         for sub_order in s_order["subsections"]:
             sub_node = subs_by_id[sub_order["id"]]
+            sub_keys = select_delivered(sub_order["items"], sub_node, questions, rng)
             subs.append(
                 {
                     "id": sub_order["id"],
-                    "items": _shuffle_container(sub_order["items"], sub_node, questions, rng, policies["questions"]),
+                    "items": _shuffle_container(
+                        sub_keys, sub_node, questions, rng, _question_shuffle_enabled(sub_node, policies["questions"])
+                    ),
                 }
             )
-        if policies["subsections"] and _node_allows_shuffle(node):
+        if _subsection_shuffle_enabled(node, policies["subsections"]):
             rng.shuffle(subs)
         sections_out.append({"id": s_order["id"], "items": direct, "subsections": subs})
     if policies["sections"] and not sectional:
         rng.shuffle(sections_out)
 
+    delivered = {k for s in sections_out for k in s["items"]} | {k for s in sections_out for sub in s["subsections"] for k in sub["items"]}
     options = {}
     for key, ids in base["options"].items():
+        if key not in delivered:
+            continue
         q = questions[key]
         order = _option_order(q, policies["options"], rng, ids)
         if order:
             options[key] = order
-    return {"sections": sections_out, "options": options}
+    ordering = {"sections": sections_out, "options": options}
+    if seed is not None:
+        ordering["seed"] = seed
+    return ordering
 
 
 # --- Helpers over a stored ordering ----------------------------------------------------------

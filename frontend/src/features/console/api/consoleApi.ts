@@ -7,7 +7,7 @@
  */
 import { request } from '@/lib/api';
 import type { ConsoleState } from '@/lib/types';
-import type { ClockResponse, SaveBody, SaveResult, TelemetryEvent, VisibilityPeriod, VisibilityResult } from '../types';
+import type { Announcement, ClockResponse, HeartbeatBody, HeartbeatResult, SaveBody, SaveResult, TelemetryEvent, VisibilityPeriod, VisibilityResult } from '../types';
 
 export interface ConsoleApi {
   readonly preview: boolean;
@@ -21,6 +21,11 @@ export interface ConsoleApi {
   takeover(): Promise<void>;
   sendEvents(events: TelemetryEvent[], keepalive?: boolean): Promise<void>;
   reportVisibility(period: VisibilityPeriod): Promise<VisibilityResult | null>;
+  /** V2 telemetry: at most one per 15 s; the response may carry unseen announcements. */
+  heartbeat(body: HeartbeatBody): Promise<HeartbeatResult>;
+  announcements(): Promise<Announcement[]>;
+  /** V2 optional sections: the final selection of exactly `choose` sections. */
+  selectSections(sectionIds: string[]): Promise<void>;
 }
 
 // --- session token (per browser tab) ---------------------------------------------
@@ -40,6 +45,15 @@ export function setSessionToken(attemptId: string, token: string): void {
     sessionStorage.setItem(sessionKey(attemptId), token);
   } catch {
     /* sessionStorage unavailable: the console then asks the student to take over */
+  }
+}
+
+/** Forget the tab's session token once the attempt is over. */
+export function clearSessionToken(attemptId: string): void {
+  try {
+    sessionStorage.removeItem(sessionKey(attemptId));
+  } catch {
+    /* ignore */
   }
 }
 
@@ -115,5 +129,18 @@ export class RemoteApi implements ConsoleApi {
       body: period,
       headers: this.headers(),
     });
+  }
+
+  heartbeat(body: HeartbeatBody) {
+    return request<HeartbeatResult>(`${this.base}/heartbeat`, { method: 'POST', body, headers: this.headers() });
+  }
+
+  async announcements() {
+    const res = await request<{ announcements: Announcement[] }>(`${this.base}/announcements`, { headers: this.headers() });
+    return res.announcements ?? [];
+  }
+
+  async selectSections(sectionIds: string[]) {
+    await request(`${this.base}/select-sections`, { method: 'POST', body: { section_ids: sectionIds }, headers: this.headers() });
   }
 }

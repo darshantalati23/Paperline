@@ -7,3 +7,6 @@ export { ImportsPage } from './imports/ImportsPage';
 export { ImportJobPage } from './imports/ImportJobPage';
 export { MonitorPage } from './monitor/MonitorPage';
 export { ExamResultsPage } from './results/ExamResultsPage';
+
+export { ExamGradingPage } from './grading/ExamGradingPage';
+export { ExamAnalyticsPage } from './analytics/ExamAnalyticsPage';

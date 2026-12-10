@@ -4,7 +4,9 @@ import { Markdown } from '@/components/Markdown';
 import { formatDuration, pluralize, userTimeZone } from '@/lib/format';
 import { studentApi, type ExamDetail } from '../api';
 import { useLoad, useServerNow } from '../hooks';
-import { durationText, scheduleLines } from '../labels';
+import { attemptLimitText, attemptsUsedText, durationText, retakeBlockedText, scheduleLines } from '../labels';
+import { RANKING_TEXT } from '../results/derive';
+import { formatDateTime } from '@/lib/format';
 import { MarkingTable, SectionTable } from './SectionTable';
 import { StartPanel } from './StartPanel';
 
@@ -132,6 +134,45 @@ export function ExamIntroPage() {
             <li>No camera or microphone is used, and no screen is recorded.</li>
           </ul>
         </Policy>
+
+        {exam.attempts && (exam.attempts.max !== 1 || exam.attempts.history.length > 0) && (
+          <Policy title="Attempts">
+            <p>
+              This examination allows {attemptLimitText(exam.attempts.max)}. {attemptsUsedText(exam.attempts)}.{' '}
+              {RANKING_TEXT[exam.attempts.ranking]}
+            </p>
+            {exam.attempts.cooldown_minutes > 0 && (
+              <p>After submitting you must wait {formatDuration(exam.attempts.cooldown_minutes * 60)} before the next attempt.</p>
+            )}
+            {exam.attempts.retake_blocked_reason && (exam.attempts.max !== 1 || exam.attempts.used > 0) && (
+              <p className="notice notice-warning" role="status">{retakeBlockedText(exam.attempts.retake_blocked_reason)}</p>
+            )}
+            {exam.attempts.history.length > 0 && (
+              <div className="table-wrap">
+                <table className="table">
+                  <caption className="sr-only">Your attempts of this examination</caption>
+                  <thead><tr><th scope="col">Attempt</th><th scope="col">Started</th><th scope="col">Status</th><th scope="col">Open</th></tr></thead>
+                  <tbody>
+                    {exam.attempts.history.map((h) => (
+                      <tr key={h.id}>
+                        <th scope="row" className="stu-plain-th">Attempt {h.number}</th>
+                        <td className="tabular">{formatDateTime(h.started_at)}</td>
+                        <td>{h.status === 'submitted' ? `Submitted ${formatDateTime(h.submitted_at)}` : 'In progress'}</td>
+                        <td>
+                          {h.status === 'submitted' ? (
+                            <Link to={exam.results.scores_released ? `/results/${h.id}` : `/attempt/${h.id}/receipt`}>{exam.results.scores_released ? 'Result' : 'Receipt'}<span className="sr-only"> of attempt {h.number}</span></Link>
+                          ) : (
+                            <Link to={`/attempt/${h.id}`}>Resume</Link>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Policy>
+        )}
 
         <Policy title="Calculator"><p>{CALCULATOR_TEXT[exam.calculator]}</p></Policy>
 

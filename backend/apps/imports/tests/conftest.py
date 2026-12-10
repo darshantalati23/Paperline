@@ -10,6 +10,12 @@ def isolated_storage(settings, tmp_path):
     """Keep staged files and stored assets out of the real media / staging directories."""
     settings.IMPORT_STAGING_ROOT = tmp_path / "staging"
     settings.MEDIA_ROOT = tmp_path / "media"
+    # Staging goes through the "imports" storage alias (see apps.imports.stagestore).
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "imports": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": str(tmp_path / "staging")}},
+    }
     return tmp_path
 
 

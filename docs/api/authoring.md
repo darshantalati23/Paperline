@@ -69,3 +69,25 @@ Authenticated. Admins can read any asset. Students can read an image only
 when it belongs to a published version they have an attempt on: content
 images always, solution images only after solutions are released and their
 attempt is submitted. Anything else is a `404` (existence is not revealed).
+
+
+## Question bank V2
+
+Question objects gain `verification_status`, `verification {status, verified_by, verified_at, note, source}`, `source`
+(`manual|import|ai_import`), `has_image`, `has_solution`; list rows add `has_duplicates`; detail adds `possible_duplicates`
+(same normalised text and option set: case, whitespace and Markdown markers ignored).
+
+* `POST /api/admin/questions/{id}/verify {status, note}`: `verified` requires a question without errors (409
+  `question_has_errors`); audit `question.verify`.
+* Editing `type`, `content_md`, `definition`, `answer_key` or `solution_md` of a **verified** question sets it to
+  `needs_review` (enforced in `Question.save`, audit `question.verification_reset`). Preset, topics, title etc. do not reset it.
+* Existing questions were migrated as: builder-made `verified` (note says so), questions placed in an import-committed exam
+  `unverified` + `source=import`.
+* List filters: `verification`, `source` (comma lists), `has_image`, `has_solution`, `in_exam`, `duplicates` (0/1), `group`
+  (id or `none`), `external_prefix`, `updated_after`, `updated_before`, `archived=1|only`, `sort`
+  (`updated|created|title|type|difficulty|verification|external_id`, `-` prefix descending).
+* `POST /api/admin/questions/bulk {question_ids (max 200), action, value, atomic=true}`; actions `set_preset`, `set_difficulty`,
+  `add_topics`, `remove_topics`, `set_estimated_time`, `set_verification` (`{status, note}`), `archive`, `unarchive`,
+  `duplicate`. Response `{applied, succeeded, failed, results:[{id, ok, code?, message?, new_id?}]}`. With `atomic` any failed
+  item rolls everything back (`applied: false`); `atomic: false` keeps the successful ones.
+* A question consisting only of an image is valid (warning `image_only_without_alt` if the alt text is empty).

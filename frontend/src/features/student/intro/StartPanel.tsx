@@ -4,7 +4,7 @@ import { Checkbox } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { sessionStorageKey, studentApi, type ExamDetail } from '../api';
-import { relativeDuration } from '../labels';
+import { relativeDuration, retakeBlockedText } from '../labels';
 
 /**
  * Acknowledgement + Start/Resume.
@@ -26,6 +26,10 @@ export function StartPanel({ exam, now }: { exam: ExamDetail; now: number | null
   const inProgress = attempt?.status === 'in_progress';
   const submitted = attempt?.status === 'submitted' || submittedAttempt != null;
   const attemptId = submittedAttempt ?? attempt?.id;
+  // A further attempt is possible when the server says so (policy, cooldown, release rules are all enforced there).
+  const retaking = submitted && exam.can_start && !submittedAttempt;
+  const nextNumber = (exam.attempts?.used ?? 1) + 1;
+  const startLabel = retaking ? `Start attempt ${nextNumber}` : exam.attempts && (exam.attempts.max !== 1 || exam.attempts.used > 0) ? `Start attempt ${exam.attempts.used + 1}` : 'Start examination';
 
   async function go(takeover: boolean) {
     setBusy(true);
@@ -49,11 +53,14 @@ export function StartPanel({ exam, now }: { exam: ExamDetail; now: number | null
     }
   }
 
-  if (submitted && attemptId) {
+  if (submitted && attemptId && !retaking) {
     return (
       <section className="stu-start" aria-labelledby="start-h">
         <h2 id="start-h">Already submitted</h2>
         <p className="text-sm mt-1">You have completed this examination.</p>
+        {exam.attempts && exam.attempts.max !== 1 && exam.attempts.retake_blocked_reason && (
+          <p className="notice notice-warning mt-2" role="status">{retakeBlockedText(exam.attempts.retake_blocked_reason)}</p>
+        )}
         <div className="mt-3 flex flex-wrap gap-2">
           <Link className="btn" to={`/attempt/${attemptId}/receipt`}>View receipt</Link>
           {exam.results.scores_released && <Link className="btn btn-primary" to={`/results/${attemptId}`}>View result</Link>}
@@ -66,7 +73,7 @@ export function StartPanel({ exam, now }: { exam: ExamDetail; now: number | null
   if (inProgress) {
     return (
       <section className="stu-start" aria-labelledby="start-h">
-        <h2 id="start-h">Your attempt is in progress</h2>
+        <h2 id="start-h">Your attempt{attempt?.number && attempt.number > 1 ? ` ${attempt.number}` : ''} is in progress</h2>
         <p className="text-sm mt-1 text-soft">
           Your answers have been saved. The clock keeps running, so resume as soon as you can.
         </p>
@@ -99,7 +106,14 @@ export function StartPanel({ exam, now }: { exam: ExamDetail; now: number | null
   const opensAt = exam.timing.start_from ? new Date(exam.timing.start_from).getTime() : null;
   return (
     <section className="stu-start" aria-labelledby="start-h">
-      <h2 id="start-h">Before you begin</h2>
+      <h2 id="start-h">{retaking ? `Attempt ${nextNumber}${exam.attempts?.max != null ? ` of ${exam.attempts.max}` : ''}` : 'Before you begin'}</h2>
+      {retaking && exam.attempts && (
+        <p className="text-sm mt-1 text-soft">
+          {exam.attempts.remaining != null ? `${exam.attempts.remaining} attempt${exam.attempts.remaining === 1 ? '' : 's'} remaining, including this one. ` : 'There is no limit on attempts. '}
+          A new attempt may draw different questions and a different order. Your earlier attempts keep their scores.
+          {attemptId && <> <Link to={exam.results.scores_released ? `/results/${attemptId}` : `/attempt/${attemptId}/receipt`}>View your previous attempt</Link>.</>}
+        </p>
+      )}
       {blocked && (
         <div className="notice notice-warning mt-2" role="status">
           <p className="font-medium">{blocked.message}</p>
@@ -123,7 +137,7 @@ export function StartPanel({ exam, now }: { exam: ExamDetail; now: number | null
           disabled={!exam.can_start || !acknowledged || busy}
           onClick={() => void go(false)}
         >
-          {busy ? 'Starting…' : 'Start examination'}
+          {busy ? 'Starting…' : startLabel}
         </button>
         {exam.can_start && !acknowledged && <span className="text-xs text-mute">Tick the box above to enable Start.</span>}
       </div>

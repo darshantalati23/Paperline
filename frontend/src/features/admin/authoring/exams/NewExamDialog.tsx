@@ -4,10 +4,13 @@ import { Dialog } from '@/components/Dialog';
 import { ErrorNotice, Loading, TextField } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
 import { examApi } from '../client';
-import type { Exam, ExamTemplate } from '../types';
+import { TIMING_LABELS } from '../timing';
+import type { Exam, ExamTemplate, UserTemplate } from '../types';
 
 export function NewExamDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (exam: Exam) => void }) {
   const [templates, setTemplates] = useState<ExamTemplate[] | null>(null);
+  const [saved, setSaved] = useState<UserTemplate[]>([]);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [template, setTemplate] = useState('custom');
   const [error, setError] = useState<string | null>(null);
@@ -17,8 +20,21 @@ export function NewExamDialog({ open, onClose, onCreated }: { open: boolean; onC
     if (!open) return;
     setError(null);
     setBusy(false);
+    setDeleting(null);
     examApi.templates().then(setTemplates, (e) => setError(errorMessage(e)));
+    examApi.userTemplates().then(setSaved, () => setSaved([]));
   }, [open]);
+
+  const removeTemplate = async (t: UserTemplate) => {
+    try {
+      await examApi.deleteTemplate(t.id);
+      setSaved((x) => x.filter((y) => y.id !== t.id));
+      if (template === t.id) setTemplate('custom');
+      setDeleting(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
 
   const submit = async () => {
     if (!title.trim()) {
@@ -55,6 +71,7 @@ export function NewExamDialog({ open, onClose, onCreated }: { open: boolean; onC
           <p className="mb-2 text-xs text-mute">Templates only set up structure and defaults. Everything can be changed afterwards.</p>
           {!templates && !error ? <Loading /> : (
             <div className="grid gap-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-mute">Built-in</p>
               {templates?.map((t) => (
                 <label key={t.key} className={`flex cursor-pointer items-start gap-2 rounded border px-3 py-2 ${template === t.key ? 'border-forest bg-forest-tint' : 'border-line bg-white'}`}>
                   <input type="radio" name="template" className="mt-[3px]" checked={template === t.key} onChange={() => setTemplate(t.key)} />
@@ -64,6 +81,28 @@ export function NewExamDialog({ open, onClose, onCreated }: { open: boolean; onC
                     <span className="block text-xs text-mute">Sections: {t.section_titles.join(' · ')}</span>
                   </span>
                 </label>
+              ))}
+              <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-mute">Your saved templates</p>
+              {saved.length === 0 && <p className="text-xs text-mute">None yet. Use “Save as template” in an examination’s settings to keep its structure and policies.</p>}
+              {saved.map((t) => (
+                <div key={t.id} className={`flex items-start gap-2 rounded border px-3 py-2 ${template === t.id ? 'border-forest bg-forest-tint' : 'border-line bg-white'}`}>
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
+                    <input type="radio" name="template" className="mt-[3px]" checked={template === t.id} onChange={() => setTemplate(t.id)} />
+                    <span className="min-w-0">
+                      <span className="block break-words text-sm font-medium">{t.name}</span>
+                      {t.description && <span className="block text-xs text-soft">{t.description}</span>}
+                      <span className="block text-xs text-mute">{t.timing_mode ? `${TIMING_LABELS[t.timing_mode]} · ` : ''}Sections: {t.section_titles.join(' · ') || 'none'}</span>
+                    </span>
+                  </label>
+                  {deleting === t.id ? (
+                    <span className="flex shrink-0 items-center gap-1">
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => void removeTemplate(t)}>Delete</button>
+                      <button type="button" className="btn btn-sm" onClick={() => setDeleting(null)}>Keep</button>
+                    </span>
+                  ) : (
+                    <button type="button" className="btn btn-sm btn-quiet shrink-0" aria-label={`Delete template ${t.name}`} onClick={() => setDeleting(t.id)}>Delete</button>
+                  )}
+                </div>
               ))}
             </div>
           )}

@@ -78,6 +78,30 @@ BUILTIN_PRESETS: list[tuple[str, str, str, str, dict]] = [
      {"mode": "per_component", "per_component": "1", "per_wrong": "0", "unanswered": "0"}),
     ("multi-numeric-per-field", "Multi-numeric per field", "1 mark for each correct field.", "component",
      {"mode": "per_component", "per_component": "1", "per_wrong": "0", "unanswered": "0"}),
+    # --- added in V2 (new keys only; version 1 of the keys above is never touched) ---
+    ("numerical-sigfig-4-0", "Numerical +4 / 0 (significant-figure key)",
+     "4 marks, no penalty. Pair it with an answer key that uses a significant_figures rule (for example 3 s.f.); "
+     "add a partial entry to give half marks for the right value written with the wrong precision.",
+     "fixed", {"correct": "4", "incorrect": "0", "unanswered": "0"}),
+    ("numerical-decimals-4-1", "Numerical +4 / -1 (decimal-places key)",
+     "4 marks, 1 deducted when wrong. Pair it with an answer key that uses a decimal_places rule (for example 2 places).",
+     "fixed", {"correct": "4", "incorrect": "-1", "unanswered": "0"}),
+    ("msq-pick-2-correct-minus-incorrect", "MSQ choose 2: +2 per correct, -1 per wrong",
+     "For 'select exactly two' questions (set max_selections to 2 on the question): +2 for each correct option, "
+     "1 deducted for each wrong one, never below 0.",
+     "msq_correct_minus_incorrect",
+     {"per_correct": "2", "per_incorrect": "1", "min_score": "0", "max_score": "4", "unanswered": "0"}),
+    ("msq-threshold-example", "MSQ score tiers (3+ correct = 4, 2 = 2, 1 = 1)",
+     "Score by how many correct options were chosen: 3 or more = 4, 2 = 2, 1 = 1; any wrong option = -1.",
+     "msq_threshold",
+     {"tiers": [{"min_correct": 3, "score": "4"}, {"min_correct": 2, "score": "2"}, {"min_correct": 1, "score": "1"}],
+      "default": "0", "any_wrong": "-1", "unanswered": "0"}),
+    ("msq-groups-example", "MSQ option groups (example)",
+     "Example for options a-d: group 1 (a, b) is all-or-nothing for 2 marks, group 2 (c, d) gives +1 per correct and -1 per wrong; total 0 to 3.",
+     "msq_groups",
+     {"groups": [{"name": "Group 1", "options": ["a", "b"], "mode": "all_or_nothing", "score": "2", "otherwise": "0"},
+                 {"name": "Group 2", "options": ["c", "d"], "mode": "per_correct", "per_correct": "1", "per_incorrect": "1"}],
+      "min_score": "0", "max_score": "3", "unanswered": "0"}),
 ]  # fmt: skip
 
 

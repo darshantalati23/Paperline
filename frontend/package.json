@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:vercel": "tsc -b && vite build --base=/ --outDir dist-vercel --emptyOutDir",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "e2e": "vite build && playwright test",

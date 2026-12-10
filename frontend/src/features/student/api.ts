@@ -8,6 +8,20 @@
  */
 import { api } from '@/lib/api';
 import type { ChoiceOption, QuestionType, ResponsePayload, TimingMode } from '@/lib/types';
+import type {
+  Appeal,
+  AppealCategory,
+  Compare,
+  Flags,
+  History,
+  Overview,
+  QuestionsAnalytics,
+  Recommendations,
+  ResponseChanges,
+  ReviewFlags,
+  SectionsTopics,
+  TimeStrategy,
+} from './analyticsTypes';
 
 export type Availability = 'in_progress' | 'completed' | 'available' | 'upcoming' | 'missed' | 'closed';
 
@@ -15,6 +29,25 @@ export interface Schedule {
   start_from: string | null;
   start_until: string | null;
   ends_at: string | null;
+}
+
+/** Retake information (catalogue rows and exam detail, docs/api/live-exams.md "Retakes"). */
+export interface AttemptsInfo {
+  used: number;
+  max: number | null;
+  remaining: number | null;
+  cooldown_minutes: number;
+  ranking: 'first' | 'latest' | 'highest';
+  can_retake: boolean;
+  retake_blocked_reason: { code: string; message: string; details?: { available_at?: string; seconds_remaining?: number } } | null;
+  history: {
+    id: string;
+    number: number;
+    status: 'in_progress' | 'submitted';
+    started_at: string;
+    submitted_at: string | null;
+    submit_reason: string;
+  }[];
 }
 
 export interface CatalogueExam {
@@ -29,7 +62,8 @@ export interface CatalogueExam {
   sectional_timing: boolean;
   schedule: Schedule;
   availability: Availability;
-  attempt: { id: string; status: 'in_progress' | 'submitted' } | null;
+  attempt: { id: string; status: 'in_progress' | 'submitted'; number?: number } | null;
+  attempts?: AttemptsInfo;
   results: { scores_released: boolean; solutions_released: boolean };
 }
 
@@ -78,7 +112,8 @@ export interface ExamDetail {
   integrity: { tab_switch_limit: number; on_exceed: 'log' | 'auto_submit'; explanation: string };
   warnings: { halfway: boolean; final_minutes: number };
   calculator: 'none' | 'basic' | 'scientific';
-  attempt: { id: string; status: 'in_progress' | 'submitted' } | null;
+  attempt: { id: string; status: 'in_progress' | 'submitted'; number?: number } | null;
+  attempts?: AttemptsInfo;
   can_start: boolean;
   start_blocked_reason: { code: string; message: string } | null;
   results: { scores_released: boolean; solutions_released: boolean };
@@ -89,6 +124,7 @@ export interface StartResponse {
   session_token: string | null;
   requires_takeover?: boolean;
   resumed?: boolean;
+  attempt_number?: number;
 }
 
 export interface Receipt {
@@ -114,10 +150,17 @@ export interface Ratio {
   percent: string;
 }
 
+export type ResultState = 'in_progress' | 'not_released' | 'pending_review' | 'available';
+
 export interface ResultRow {
   attempt_id: string;
   exam_id: string;
   exam_title: string;
+  attempt_number?: number;
+  result_state?: ResultState;
+  pending_review_message?: string | null;
+  visible?: Flags;
+  review_available?: boolean;
   status: 'in_progress' | 'submitted';
   started_at: string;
   submitted_at: string | null;
@@ -176,8 +219,11 @@ export interface AttemptResult {
     submitted_at: string | null;
     submit_reason: string;
     duration_seconds: number | null;
+    number?: number;
   };
   score: { total: Score; max: Score };
+  visible?: Flags;
+  grade_revision?: { number: number; kind: string; at: string } | null;
   counts: Counts & { attempted: number; total: number };
   accuracy: { definition: string; value: Ratio | null };
   negative_marks_lost: Score;
@@ -185,8 +231,24 @@ export interface AttemptResult {
   sections: SectionBreakdown[];
   time_allocation: { section_id: string; title: string; seconds: number; share: Ratio | null }[];
   topics: (Breakdown & { topic: string })[];
-  rank: { rank: number | null; of: number };
-  cohort: CohortStats;
+  rank?: {
+    rank: number | null;
+    of: number;
+    counts_for_ranking?: boolean;
+    ranking_policy?: 'first' | 'latest' | 'highest';
+    percentile?: string | null;
+    percentile_definition?: string;
+  };
+  cohort?: CohortStats;
+  result_state?: 'available';
+}
+
+/** What `GET attempts/{id}/result` returns while grading is incomplete: never a score. */
+export interface PendingReviewResult {
+  attempt: { id: string; exam_id: string; exam_title: string };
+  result_state: 'pending_review';
+  message: string;
+  score: null;
 }
 
 export interface ReviewQuestion {
@@ -209,19 +271,26 @@ export interface ReviewQuestion {
   marking_summary: string;
   topics: string[];
   difficulty: string;
-  response: { payload: ResponsePayload; marked_for_review: boolean };
-  score: Score;
-  max_score: Score;
-  classification: Classification;
-  explanation: string;
-  time_spent_seconds: number;
-  answer_key: Record<string, unknown>;
-  solution_md: string;
+  status?: 'graded' | 'error' | 'dropped';
+  counted?: boolean;
+  note?: string;
+  /** Present once `responses` is released. */
+  response?: { payload: ResponsePayload; marked_for_review: boolean };
+  score?: Score | null;
+  max_score?: Score | null;
+  classification?: Classification | null;
+  time_spent_seconds?: number;
+  /** Present once `answers` is released. */
+  explanation?: string;
+  answer_key?: Record<string, unknown>;
   correct_option_labels?: string[];
+  /** Present once `solutions` is released. */
+  solution_md?: string;
 }
 
 export interface Review {
   attempt: { id: string; exam_title: string };
+  visible?: Flags;
   sections: {
     id: string;
     title: string;
@@ -239,9 +308,32 @@ export const studentApi = {
     api.post<StartResponse>(`/api/student/exams/${id}/start`, takeover ? { acknowledged: true, takeover: true } : { acknowledged: true }),
   receipt: (attemptId: string, signal?: AbortSignal) => api.get<Receipt>(`/api/student/attempts/${attemptId}/receipt`, signal),
   results: (signal?: AbortSignal) => api.get<{ results: ResultRow[] }>('/api/student/results', signal),
-  result: (attemptId: string, signal?: AbortSignal) => api.get<AttemptResult>(`/api/student/attempts/${attemptId}/result`, signal),
+  result: (attemptId: string, signal?: AbortSignal) =>
+    api.get<AttemptResult | PendingReviewResult>(`/api/student/attempts/${attemptId}/result`, signal),
   review: (attemptId: string, signal?: AbortSignal) => api.get<Review>(`/api/student/attempts/${attemptId}/review`, signal),
+  appeals: (attemptId: string, signal?: AbortSignal) =>
+    api.get<{ appeals: Appeal[] }>(`/api/student/attempts/${attemptId}/appeals`, signal),
+  createAppeal: (attemptId: string, body: { question_key: string; category: AppealCategory; message: string }) =>
+    api.post<Appeal>(`/api/student/attempts/${attemptId}/appeals`, body),
+  bookmark: (attemptId: string, questionKey: string) =>
+    api.post<unknown>('/api/student/learning/bookmarks', { attempt_id: attemptId, question_key: questionKey }),
 };
+
+const analyticsPath = (attemptId: string, name: string, query = '') =>
+  `/api/student/analytics/attempts/${attemptId}/${name}${query}`;
+
+export const analyticsApi = {
+  overview: (id: string, signal?: AbortSignal) => api.get<Overview>(analyticsPath(id, 'overview'), signal),
+  timeStrategy: (id: string, signal?: AbortSignal) => api.get<TimeStrategy>(analyticsPath(id, 'time-strategy'), signal),
+  sectionsTopics: (id: string, signal?: AbortSignal) => api.get<SectionsTopics>(analyticsPath(id, 'sections-topics'), signal),
+  compare: (id: string, signal?: AbortSignal) => api.get<Compare>(analyticsPath(id, 'compare'), signal),
+  questions: (id: string, signal?: AbortSignal) => api.get<QuestionsAnalytics>(analyticsPath(id, 'questions'), signal),
+  reviewFlags: (id: string, signal?: AbortSignal) => api.get<ReviewFlags>(analyticsPath(id, 'review-flags'), signal),
+  responseChanges: (id: string, signal?: AbortSignal) => api.get<ResponseChanges>(analyticsPath(id, 'response-changes'), signal),
+  recommendations: (id: string, signal?: AbortSignal) => api.get<Recommendations>(analyticsPath(id, 'recommendations'), signal),
+  history: (signal?: AbortSignal) => api.get<History>('/api/student/analytics/history', signal),
+};
+
 
 /** The console reads this key to authenticate attempt writes. */
 export const sessionStorageKey = (attemptId: string) => `paperline.session.${attemptId}`;

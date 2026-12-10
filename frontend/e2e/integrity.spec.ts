@@ -25,7 +25,7 @@ async function leaveAndReturn(page: Page) {
 
 test('tab switches: warning at the limit, auto-submit beyond it, reload never counts', async ({ browser }) => {
   const admin = await (await browser.newContext()).newPage();
-  await login(admin, ADMIN.username, ADMIN.password);
+  await login(admin, ADMIN.email, ADMIN.password);
   const examId = await createPublishedExam(admin, {
     title: uniqueName('E2E integrity'),
     settings: {
@@ -41,7 +41,7 @@ test('tab switches: warning at the limit, auto-submit beyond it, reload never co
   expect(stored.policies.integrity).toMatchObject({ tab_switch_limit: 1, on_exceed: 'auto_submit' });
 
   const student = await (await browser.newContext()).newPage();
-  await login(student, STUDENTS[0].username, STUDENTS[0].password);
+  await login(student, STUDENTS[0].email, STUDENTS[0].password);
   await student.goto(`/exams/${examId}`);
   // The instructions state the rule before the student starts.
   await expect(student.getByText(/Switching away from this tab is recorded/)).toBeVisible();

@@ -140,3 +140,18 @@ the content already in a target exam (they only add; `position` shifts the order
 `GET export/<exam_id>` returns the exam (any status) in format 1.0 and writes an `import.export` audit record.
 `409 export_incomplete` if a question has no grading preset; `409 export_missing_asset` if Markdown references an image
 that no longer exists.
+
+
+## V2 additions (format 1.1)
+
+* `GET schemas` returns `format_version: "1.1"` and `supported_versions`.
+* `GET prompt?mode=complete_paper|selected_sections|solve_supplied&sections=&verify_solutions=&preserve_diagrams=1&report_issues=1&exam_title=&notes=`
+  (`sections` is required for `selected_sections`).
+* Commit request additions: `include` (exactly one of `question_ids` / `section_ids`; unknown or empty selections are 400;
+  duplicate and preset decisions are only required for what is selected) and `trust_verification` (bool). The result carries
+  `selection: {mode, questions}`.
+* Job `tree`: nodes carry `policies`; questions carry `variant_key`, `pin_position`, `source`, `generated_by`,
+  `verification_status`, `verification_note`.
+* Job status `expired` (never committed, removed by `manage.py cleanup_storage`); hidden from the default list.
+* Staging lives in the `imports` storage alias under `jobs/<random>/`; `ImportJob.staging_dir` is that prefix.
+* A commit that fails after writing images deletes those images again (compensating delete).

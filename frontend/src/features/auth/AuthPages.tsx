@@ -27,7 +27,7 @@ export function LoginPage() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,7 +39,7 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      const u = await login(username.trim(), password);
+      const u = await login(email.trim(), password);
       navigate(safeNext(params.get('next')) ?? homePathFor(u.role), { replace: true });
     } catch (err) {
       setError(errorMessage(err));
@@ -51,7 +51,15 @@ export function LoginPage() {
   return (
     <AuthFrame title="Sign in">
       <form onSubmit={onSubmit} className="flex flex-col gap-3" noValidate>
-        <TextField label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+        <TextField
+          label="Email"
+          type="email"
+          autoComplete="username"
+          inputMode="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+        />
         <TextField
           label="Password"
           type="password"
@@ -65,7 +73,7 @@ export function LoginPage() {
             {error}
           </p>
         )}
-        <button type="submit" className="btn btn-primary mt-1" disabled={busy || !username || !password}>
+        <button type="submit" className="btn btn-primary mt-1" disabled={busy || !email || !password}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
@@ -79,7 +87,7 @@ export function LoginPage() {
 export function RegisterPage() {
   const { user, register } = useAuth();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ username: '', display_name: '', password: '', confirm: '' });
+  const [form, setForm] = useState({ email: '', display_name: '', password: '', confirm: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
@@ -97,10 +105,10 @@ export function RegisterPage() {
     if (Object.keys(next).length) return;
     setBusy(true);
     try {
-      await register({ username: form.username.trim(), display_name: form.display_name.trim(), password: form.password });
+      await register({ email: form.email.trim(), display_name: form.display_name.trim(), password: form.password });
       navigate('/exams', { replace: true });
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'username_taken') setErrors({ username: err.message });
+      if (err instanceof ApiError && err.code === 'email_taken') setErrors({ email: err.message });
       else if (err instanceof ApiError && err.code === 'weak_password') setErrors({ password: err.message });
       else if (err instanceof ApiError && err.code === 'validation_error') {
         const details = (err.details ?? {}) as Record<string, string[]>;
@@ -115,12 +123,14 @@ export function RegisterPage() {
     <AuthFrame title="Create a student account">
       <form onSubmit={onSubmit} className="flex flex-col gap-3" noValidate>
         <TextField
-          label="Username"
-          hint="Letters, digits, dots, dashes or underscores."
-          autoComplete="username"
-          value={form.username}
-          onChange={set('username')}
-          error={errors.username}
+          label="Email"
+          type="email"
+          hint="You will sign in with this address."
+          autoComplete="email"
+          inputMode="email"
+          value={form.email}
+          onChange={set('email')}
+          error={errors.email}
           required
         />
         <TextField label="Full name" autoComplete="name" value={form.display_name} onChange={set('display_name')} />

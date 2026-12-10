@@ -47,6 +47,8 @@ export function tokenize(src: string): Token[] {
       // takes the exponent when digits follow, so "2e" stays "2" then identifier "e".
       out.push({ t: 'num', v: parseFloat(m[0]) });
       i += m[0].length;
+      // "1.2.3" is a typo, not 1.2 times .3.
+      if (s[i] === '.') throw new CalcError('Bad number');
       continue;
     }
     if ('+-*/^!%'.includes(c)) { out.push({ t: 'op', v: c as '+' }); i++; continue; }
@@ -128,7 +130,9 @@ export function evaluate(src: string, angle: AngleMode = 'deg'): number {
           v /= r;
         } else v *= r;
       } else if (startsOperand(t)) {
-        v *= parseUnary(); // implicit multiplication
+        // implicit multiplication: 2π, 2(3), 3sin(30) - but not two bare numbers ("2 3")
+        if (tokens[pos - 1]?.t === 'num' && t!.t === 'num') throw new CalcError('Missing operator');
+        v *= parseUnary();
       } else return v;
     }
   }

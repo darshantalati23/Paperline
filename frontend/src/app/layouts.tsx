@@ -13,7 +13,7 @@ function UserMenu() {
   if (!user) return null;
   return (
     <div className="ml-auto flex shrink-0 items-center gap-3 text-sm">
-      <span className="hidden lg:inline text-soft" title={user.username}>
+      <span className="hidden lg:inline text-soft" title={user.email}>
         {user.display_name}
         {user.role === 'admin' && <span className="text-mute"> · administrator</span>}
       </span>
@@ -45,6 +45,12 @@ export function StudentLayout() {
           </NavLink>
           <NavLink to="/results" className="nav-link">
             Results
+          </NavLink>
+          <NavLink to="/history" className="nav-link">
+            History
+          </NavLink>
+          <NavLink to="/learning" className="nav-link">
+            Notebook
           </NavLink>
         </div>
         <UserMenu />

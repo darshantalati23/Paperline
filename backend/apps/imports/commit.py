@@ -23,10 +23,8 @@ Processing order
 from __future__ import annotations
 
 import re
-import shutil
 from collections import defaultdict
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -38,14 +36,15 @@ from apps.common.models import audit
 from apps.exams import services as exam_services
 from apps.exams.models import Exam, ExamItem, ExamStatus, NodeKind, SectionNode
 from apps.grading.models import GradingPreset, GradingPresetVersion
-from apps.questions.assets import store_image
-from apps.questions.models import PassageGroup, Question
+from apps.questions.assets import store_image, track_written_files
+from apps.questions.models import PassageGroup, Question, QuestionSource, Verification
 from apps.questions.services import question_issues
 
 from .mdrefs import map_strings, rewrite_image_targets
+from . import stagestore
 from .models import ImportJob, ImportStatus
-from .schemas import CommitRequest
-from .staging import existing_questions, staging_path_for
+from .schemas import NODE_POLICY_KEYS, CommitRequest
+from .staging import existing_questions, staging_prefix_for
 from .validate import preset_statuses
 
 _KEY_RE = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$")
@@ -99,20 +98,31 @@ def parse_request(payload) -> CommitRequest:
 
 
 def commit_job(job_id, payload, actor) -> dict:
-    """Validate the request, then create everything atomically. Returns the result summary."""
+    """Validate the request, then create everything atomically. Returns the result summary.
+
+    Image files are written to storage *during* the transaction. If it rolls
+    back, the files it created are deleted again (compensating delete) so a
+    failed import leaves no orphaned files; the staged upload is only removed
+    after a successful commit.
+    """
     req = parse_request(payload)
-    try:
-        with transaction.atomic():
-            result, staging = _commit(job_id, req, actor)
-    except IntegrityError:
-        # e.g. another admin created a question with the same external id a moment ago.
-        raise conflict("import_conflict", "The question bank changed while importing. Reload the import and try again.")
-    if staging is not None:  # only after the transaction has committed
-        shutil.rmtree(staging, ignore_errors=True)
+    with track_written_files() as written:
+        try:
+            with transaction.atomic():
+                result, prefix = _commit(job_id, req, actor)
+        except IntegrityError:
+            written.discard_all()
+            # e.g. another admin created a question with the same external id a moment ago.
+            raise conflict("import_conflict", "The question bank changed while importing. Reload the import and try again.")
+        except BaseException:
+            written.discard_all()
+            raise
+    if prefix:  # only after the transaction has committed
+        stagestore.delete_prefix(prefix)
     return result
 
 
-def _commit(job_id, req: CommitRequest, actor) -> tuple[dict, Path | None]:
+def _commit(job_id, req: CommitRequest, actor) -> tuple[dict, str | None]:
     job = ImportJob.objects.select_for_update().filter(pk=job_id).first()
     if job is None:
         raise not_found("Import not found.")
@@ -127,8 +137,10 @@ def _commit(job_id, req: CommitRequest, actor) -> tuple[dict, Path | None]:
     exam = _target_exam(req, manifest, actor)  # lock + checks for merge; None for new_exam
     existing = existing_questions(manifest)
 
-    actions = _question_actions(req, questions, existing)
-    presets = _resolve_presets(req, manifest)
+    selected = _selection(req, manifest)  # None = everything
+    actions = _question_actions(req, questions, existing, selected)
+    needed_refs = {questions[qid]["preset"] for qid, a in actions.items() if a in ("import", "copy")}
+    presets = _resolve_presets(req, manifest, needed_refs)
     plan = _plan(req, manifest, exam, actions, existing)
 
     if not plan.blocks:
@@ -141,7 +153,7 @@ def _commit(job_id, req: CommitRequest, actor) -> tuple[dict, Path | None]:
     if exam is None:
         exam = _create_exam(req, manifest, actor)
     created_nodes = _create_nodes(manifest, exam, plan, counts)
-    staging = staging_path_for(job)
+    staging = staging_prefix_for(job)
     asset_cache: dict[str, str] = {}  # archive path -> "asset:<uuid>"
 
     def localise(files: dict[str, str]):
@@ -151,12 +163,12 @@ def _commit(job_id, req: CommitRequest, actor) -> tuple[dict, Path | None]:
     placed: dict = defaultdict(list)  # destination -> [(position, [(Question, pin_position)])]
     created_groups: dict[str, PassageGroup] = {}
     for block in plan.blocks:
-        items: list[tuple[Question, bool]] = []
+        items: list[tuple[Question, bool, str | None]] = []
         for qid in block.qids:
             q = questions[qid]
             action = actions[qid]
             if action == "existing":
-                items.append((existing[qid], q["pin_position"]))
+                items.append((existing[qid], q["pin_position"], q.get("variant_key")))
                 counts.add("questions_reused")
                 continue
             group = None
@@ -172,11 +184,11 @@ def _commit(job_id, req: CommitRequest, actor) -> tuple[dict, Path | None]:
                     counts.add("groups_created")
                 group = created_groups[block.group_id]
             pv = _pv_for(q["preset"], final_pv)
-            question = _create_question(q, action, pv, localise(q["asset_files"]), group, actor)
+            question = _create_question(q, action, pv, localise(q["asset_files"]), group, actor, req.trust_verification)
             counts.add("questions_created")
             if action == "copy":
                 counts.add("questions_copied")
-            items.append((question, q["pin_position"]))
+            items.append((question, q["pin_position"], q.get("variant_key")))
         if items:
             placed[block.dest].append((block.position, items))
     _place(exam, placed, created_nodes, plan, counts)
@@ -195,6 +207,10 @@ def _commit(job_id, req: CommitRequest, actor) -> tuple[dict, Path | None]:
         "exam_id": str(exam.id),
         "created_exam": req.mode == "new_exam",
         "counts": counts.values,
+        "selection": {
+            "mode": "all" if selected is None else ("sections" if req.include and req.include.section_ids else "questions"),
+            "questions": len(questions) if selected is None else len(selected),
+        },
         "paper": paper_summary,
     }
     job.status = ImportStatus.COMMITTED
@@ -234,7 +250,41 @@ def _target_exam(req: CommitRequest, manifest: dict, actor) -> Exam | None:
 # --- Step 2: duplicates and presets ---------------------------------------------------------------------
 
 
-def _question_actions(req: CommitRequest, questions: dict, existing: dict) -> dict[str, str]:
+def _selection(req: CommitRequest, manifest: dict) -> set[str] | None:
+    """Archive question ids chosen by ``include`` (``None`` = the whole archive)."""
+    if req.include is None:
+        return None
+    questions = manifest["questions"]
+    if req.include.question_ids is not None:
+        ids = req.include.question_ids
+        unknown = sorted(set(ids) - set(questions))
+        if unknown:
+            raise validation_error("'include.question_ids' mentions questions that are not in the archive.", {"unknown": unknown})
+        chosen = set(ids)
+    else:
+        ids = req.include.section_ids or []
+        nodes = {n["id"]: n for s in manifest["sections"] for n in [s, *s["subsections"]]}
+        unknown = sorted(set(ids) - set(nodes))
+        if unknown:
+            raise validation_error(
+                "'include.section_ids' mentions sections or subsections that are not in the archive.", {"unknown": unknown}
+            )
+        chosen = set()
+        for node_id in ids:
+            node = nodes[node_id]
+            containers = [node, *node.get("subsections", [])]
+            for container in containers:
+                for entry in container["entries"]:
+                    if entry["kind"] == "question":
+                        chosen.add(entry["id"])
+                    else:
+                        chosen.update(manifest["groups"][entry["id"]]["question_ids"])
+    if not chosen:
+        raise validation_error("The selection contains no questions.", {"hint": "Tick at least one question or a section that has questions."})
+    return chosen
+
+
+def _question_actions(req: CommitRequest, questions: dict, existing: dict, selected: set[str] | None = None) -> dict[str, str]:
     """``import | copy | existing | skip`` for every archive question."""
     unknown = sorted(set(req.duplicates) - set(questions))
     if unknown:
@@ -242,6 +292,9 @@ def _question_actions(req: CommitRequest, questions: dict, existing: dict) -> di
     actions: dict[str, str] = {}
     open_decisions = []
     for qid in questions:
+        if selected is not None and qid not in selected:
+            actions[qid] = "skip"  # not chosen: needs no duplicate decision
+            continue
         decision = req.duplicates.get(qid)
         if qid in existing:
             if decision is None:
@@ -266,7 +319,7 @@ def _unresolved(duplicates=None, presets=None):
     )
 
 
-def _resolve_presets(req: CommitRequest, manifest: dict) -> dict[str, dict]:
+def _resolve_presets(req: CommitRequest, manifest: dict, needed_refs: set[str] | None = None) -> dict[str, dict]:
     """Decide, for every preset defined in the archive, what its references mean.
 
     Returns ``ref -> {"kind": "existing"|"create"|"import_as", ...}``. Library
@@ -284,6 +337,8 @@ def _resolve_presets(req: CommitRequest, manifest: dict) -> dict[str, dict]:
     archive_keys = {e["key"] for e in entries.values()}
     for ref, entry in entries.items():
         st = statuses[ref]
+        if needed_refs is not None and ref not in needed_refs:
+            continue  # nothing imported uses it (selective import / reused questions): no decision needed
         if st["status"] == "identical":
             out[ref] = {"kind": "existing", "entry": entry}
         elif st["status"] == "new":
@@ -572,7 +627,7 @@ def _create_nodes(manifest: dict, exam: Exam, plan: _Plan, counts: _Counts) -> d
                 parent=None,
                 instructions_md=section["instructions_md"],
                 duration_seconds=section.get("duration_seconds"),
-                settings=section["settings"],
+                settings=_node_settings(section),
                 external_id=section["id"],
             )
             counts.add("sections_created")
@@ -585,23 +640,35 @@ def _create_nodes(manifest: dict, exam: Exam, plan: _Plan, counts: _Counts) -> d
                     title=sub["title"],
                     parent=parent,
                     instructions_md=sub["instructions_md"],
-                    settings=sub["settings"],
+                    settings=_node_settings(sub),
                     external_id=sub["id"],
                 )
                 counts.add("subsections_created")
     return created
 
 
-def _store_asset(manifest: dict, archive_path: str, staging: Path | None, cache: dict, actor, counts: _Counts) -> str:
+def _node_settings(node: dict) -> dict:
+    """``SectionNode.settings``: legacy switches plus the node policies (format 1.1 ``policies``)."""
+    merged = dict(node.get("settings") or {})
+    merged.update({k: v for k, v in (node.get("policies") or {}).items() if k in NODE_POLICY_KEYS})
+    return merged
+
+
+def _has_variant_field() -> bool:
+    """The exam engine adds ``ExamItem.variant_key``; until it exists variant keys are ignored."""
+    return any(f.name == "variant_key" for f in ExamItem._meta.get_fields())
+
+
+def _store_asset(manifest: dict, archive_path: str, staging: str | None, cache: dict, actor, counts: _Counts) -> str:
     """Store one staged image through the normal asset pipeline; returns its ``asset:<uuid>`` reference."""
     if archive_path in cache:
         return cache[archive_path]
     meta = manifest["assets"][archive_path]
     staged_name = meta["staged_name"]
-    if staging is None or Path(staged_name).name != staged_name:
+    if staging is None or staged_name.rsplit("/", 1)[-1] != staged_name:
         raise conflict("staging_missing", "The staged files of this import are gone; upload the archive again.")
     try:
-        data = (staging / staged_name).read_bytes()
+        data = stagestore.read_object(staging, staged_name)
     except OSError:
         raise conflict("staging_missing", "The staged files of this import are gone; upload the archive again.")
     asset = store_image(data, archive_path.rsplit("/", 1)[-1], actor)
@@ -621,11 +688,42 @@ def _copy_external_id(base: str) -> str:
         n += 1
 
 
-def _create_question(q: dict, action: str, pv: GradingPresetVersion, fn, group: PassageGroup | None, actor) -> Question:
+def _provenance(q: dict, actor, trust_verification: bool) -> dict:
+    """Source and verification fields of an imported question.
+
+    ``source`` is ``ai_import`` for archives that say ``generated_by: "ai"`` (or
+    ``source: "ai_import"``), else ``import``. Verification always starts as
+    ``unverified`` (or ``needs_review`` when the archive says so): an archive can
+    claim ``verified``, but only an administrator ticking "trust verification"
+    in the commit request makes that claim count.
+    """
+    ai = q.get("generated_by") == "ai" or q.get("source") == "ai_import"
+    declared = q.get("verification_status") or "unverified"
+    fields: dict = {
+        "source": QuestionSource.AI_IMPORT if ai else QuestionSource.IMPORT,
+        "verification_status": Verification.UNVERIFIED,
+        "verification_note": q.get("verification_note") or "",
+    }
+    if declared == "needs_review":
+        fields["verification_status"] = Verification.NEEDS_REVIEW
+    elif declared == "verified" and trust_verification and not ai:
+        fields.update(
+            verification_status=Verification.VERIFIED,
+            verified_by=actor if getattr(actor, "is_authenticated", False) else None,
+            verified_at=timezone.now(),
+            verification_note=(q.get("verification_note") or "") or "Marked verified in the archive; trusted by the importing administrator.",
+        )
+    return fields
+
+
+def _create_question(
+    q: dict, action: str, pv: GradingPresetVersion, fn, group: PassageGroup | None, actor, trust_verification: bool = False
+) -> Question:
     def text(value: str) -> str:
         return rewrite_image_targets(value, fn)
 
     return Question.objects.create(
+        **_provenance(q, actor, trust_verification),
         external_id=q["id"] if action == "import" else _copy_external_id(q["id"]),
         type=q["type"],
         title=q["title"],
@@ -644,6 +742,10 @@ def _create_question(q: dict, action: str, pv: GradingPresetVersion, fn, group: 
     )
 
 
+def _variant(variant_key: str | None) -> dict:
+    return {"variant_key": variant_key} if variant_key and _has_variant_field() else {}
+
+
 def _place(exam: Exam, placed: dict, created_nodes: dict, plan: _Plan, counts: _Counts) -> None:
     """Create the ExamItems. New nodes get archive order; existing nodes get insert/append semantics."""
     for dest, groups_of_items in placed.items():
@@ -651,8 +753,10 @@ def _place(exam: Exam, placed: dict, created_nodes: dict, plan: _Plan, counts: _
             node = created_nodes[dest[1]]
             order = 0
             for _, items in groups_of_items:
-                for question, pin in items:
-                    ExamItem.objects.create(exam=exam, node=node, question=question, order=order, pin_position=pin)
+                for question, pin, variant in items:
+                    ExamItem.objects.create(
+                        exam=exam, node=node, question=question, order=order, pin_position=pin, **_variant(variant)
+                    )
                     order += 1
                     counts.add("items_placed")
             continue
@@ -678,8 +782,10 @@ def _place(exam: Exam, placed: dict, created_nodes: dict, plan: _Plan, counts: _
                     entry.order = order
                     moved.append(entry)
             else:
-                question, pin = entry
-                ExamItem.objects.create(exam=exam, node=node, question=question, order=order, pin_position=pin)
+                question, pin, variant = entry
+                ExamItem.objects.create(
+                    exam=exam, node=node, question=question, order=order, pin_position=pin, **_variant(variant)
+                )
                 counts.add("items_placed")
         if moved:
             ExamItem.objects.bulk_update(moved, ["order"])

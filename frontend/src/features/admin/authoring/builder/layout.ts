@@ -113,3 +113,103 @@ export function nodePath(tree: Tree, nodeId: string): string {
   }
   return '';
 }
+
+// --- Passage groups ---------------------------------------------------------------------
+// Questions that share a passage must stay next to each other inside one node (the server
+// reports `group_not_contiguous` / `group_split` otherwise). Every move goes through
+// `repairGroups`, which keeps them together and says what it did.
+
+export interface GroupRepair {
+  containers: Record<string, string[]>;
+  notes: string[];
+}
+
+const groupOf = (byId: Record<string, TreeItem>, id: string) => byId[id]?.question.group_id ?? null;
+
+/** Sequence of item ids in student order (section questions, then each subsection). */
+export function orderOf(tree: Tree): string[] {
+  return allNodes(tree).flatMap((n) => n.items.map((i) => i.item_id));
+}
+
+export function repairGroups(original: Tree, containers: Record<string, string[]>, movedId: string): GroupRepair {
+  const byId = itemsById(original);
+  const next: Record<string, string[]> = Object.fromEntries(Object.entries(containers).map(([k, v]) => [k, v.slice()]));
+  const node = findNodeOfItem(next, movedId);
+  if (!node) return { containers, notes: [] };
+  const gid = groupOf(byId, movedId);
+  const notes: string[] = [];
+
+  if (gid) {
+    const members = orderOf(original).filter((id) => groupOf(byId, id) === gid);
+    const list = next[node];
+    const positions = members.map((m) => list.indexOf(m));
+    const together = positions.every((p) => p >= 0) && Math.max(...positions) - Math.min(...positions) === members.length - 1;
+    if (members.length > 1 && !together) {
+      for (const k of Object.keys(next)) next[k] = next[k].filter((id) => id === movedId || !members.includes(id));
+      const at = next[node].indexOf(movedId);
+      next[node].splice(at, 1, ...members);
+      notes.push(`The ${members.length} questions of this passage move together and stay next to each other.`);
+    }
+    return { containers: next, notes };
+  }
+
+  // A standalone question dropped into the middle of a passage goes to the nearer end of it.
+  const list = next[node];
+  const at = list.indexOf(movedId);
+  const left = at > 0 ? groupOf(byId, list[at - 1]) : null;
+  const right = at < list.length - 1 ? groupOf(byId, list[at + 1]) : null;
+  if (left && left === right) {
+    const members = list.filter((id) => groupOf(byId, id) === left);
+    const origin = containersOf(original);
+    const wasBefore = origin[node] ? origin[node].indexOf(movedId) !== -1 && origin[node].indexOf(movedId) < origin[node].indexOf(members[0]) : false;
+    list.splice(at, 1);
+    const first = list.indexOf(members[0]);
+    const last = list.indexOf(members[members.length - 1]);
+    list.splice(wasBefore ? last + 1 : first, 0, movedId);
+    notes.push('A passage cannot be split, so the question was placed beside it instead of inside it.');
+  }
+  return { containers: next, notes };
+}
+
+/** Item ids that must travel with `ids` (the rest of their passage groups). */
+export function withGroupMembers(tree: Tree, ids: string[]): { ids: string[]; added: number } {
+  const byId = itemsById(tree);
+  const groups = new Set(ids.map((i) => groupOf(byId, i)).filter(Boolean));
+  const all = orderOf(tree).filter((i) => ids.includes(i) || (groups.size > 0 && groups.has(groupOf(byId, i))));
+  return { ids: all, added: all.length - ids.length };
+}
+
+/** Passage groups that are currently split (not adjacent in one node). */
+export function splitGroups(tree: Tree): string[] {
+  const out: string[] = [];
+  const byGroup: Record<string, { node: string; index: number }[]> = {};
+  for (const n of allNodes(tree)) n.items.forEach((i, index) => {
+    const g = i.question.group_id;
+    if (g) (byGroup[g] ??= []).push({ node: n.id, index });
+  });
+  for (const [g, spots] of Object.entries(byGroup)) {
+    if (spots.length < 2) continue;
+    const sameNode = spots.every((s) => s.node === spots[0].node);
+    const idx = spots.map((s) => s.index);
+    if (!sameNode || Math.max(...idx) - Math.min(...idx) !== spots.length - 1) out.push(g);
+  }
+  return out;
+}
+
+/** Items in visible order, skipping collapsed nodes - the basis for shift-range selection. */
+export function visibleOrder(tree: Tree, collapsed: Set<string>): string[] {
+  const out: string[] = [];
+  for (const s of tree.sections) {
+    if (collapsed.has(s.id)) continue;
+    out.push(...s.items.map((i) => i.item_id));
+    for (const c of s.subsections ?? []) if (!collapsed.has(c.id)) out.push(...c.items.map((i) => i.item_id));
+  }
+  return out;
+}
+
+export function rangeBetween(order: string[], a: string, b: string): string[] {
+  const i = order.indexOf(a);
+  const j = order.indexOf(b);
+  if (i < 0 || j < 0) return [b];
+  return order.slice(Math.min(i, j), Math.max(i, j) + 1);
+}

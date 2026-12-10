@@ -3,9 +3,30 @@
  * (`apps/exams/views.py`, `apps/questions/services.py::serialize_question`).
  * Marks are strings ("4", "-1/3"); times are UTC ISO strings.
  */
-import type { ExamPolicies, Issue, NumericRule, QuestionType, TimingMode } from '@/lib/types';
+import type { ExamPolicies as BasePolicies, Issue, NumericRule, QuestionType, TimingMode } from '@/lib/types';
 
-export type { Issue, NumericRule, QuestionType, TimingMode, ExamPolicies };
+export type { Issue, NumericRule, QuestionType, TimingMode };
+
+/** Exam policies including the V2 keys (docs/V2-CONTRACTS.md section 2). `src/lib` only knows the V1 ones. */
+export type ExamPolicies = Omit<BasePolicies, 'navigation' | 'integrity' | 'warnings'> & {
+  navigation: BasePolicies['navigation'] & { read_only_revisit?: boolean };
+  integrity: BasePolicies['integrity'] & { fullscreen?: 'off' | 'prompt' | 'required' };
+  warnings: BasePolicies['warnings'] & { milestones_minutes?: number[] };
+  attempts?: { max_attempts: number | null; ranking: 'first' | 'latest' | 'highest'; cooldown_minutes: number };
+  sections?: { early_finish: boolean; unused_time: 'forfeit' | 'carry_forward' };
+  question_timer_seconds?: number | null;
+  section_choice?: { choose: number; section_ids: string[] } | null;
+};
+
+/** Node policies stored in `SectionNode.settings`; only the keys a node overrides are present. */
+export interface NodePolicies {
+  shuffle?: boolean;
+  navigation?: 'free' | 'sequential' | 'forward_only';
+  read_only_revisit?: boolean;
+  question_timer_seconds?: number;
+  response_limit?: { count: number; mode: 'limit' | 'best_of' };
+  pool?: { draw: number };
+}
 
 export type Difficulty = '' | 'easy' | 'medium' | 'hard';
 export const DIFFICULTIES: { value: Difficulty; label: string }[] = [
@@ -116,6 +137,7 @@ export interface Exam {
   allow_shortened_attempts: boolean;
   sectional_timing: boolean;
   policies: ExamPolicies;
+  hard_close?: boolean;
   published_version: { id: string; version: number; published_at: string | null; question_count: number | null; max_score: string | null } | null;
   published_at: string | null;
   draft_revision: number;
@@ -132,9 +154,35 @@ export interface ExamTemplate {
   suggested_presets: Record<string, string>;
 }
 
+/** A template saved from one of the author's own examinations (`GET admin exam-templates`). */
+export interface UserTemplate {
+  id: string; // "user:<uuid>"
+  key: string;
+  label: string;
+  name: string;
+  description: string;
+  built_in: false;
+  section_titles: string[];
+  timing_mode: TimingMode;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface Accommodation {
+  id: string;
+  exam_id: string;
+  user: { id: string; username: string; display_name: string; email: string };
+  extra_seconds: number;
+  note: string;
+  created_at: string;
+  updated_at: string;
+  running_attempt_id: string | null;
+}
+
 export interface TreeItem {
   item_id: string;
   pin_position: boolean;
+  variant_key?: string;
   question: QuestionBrief;
 }
 
@@ -159,8 +207,17 @@ export interface Tree {
 
 // --- Summary ------------------------------------------------------------------------------
 
+export interface ReportItemRef {
+  item_id: string;
+  question_id: string;
+  external_id: string;
+  number: number;
+}
+
 export interface SummaryIssue extends Issue {
   item_id?: string;
+  item_ids?: string[];
+  node_id?: string;
   group_id?: string;
 }
 
@@ -181,6 +238,9 @@ export interface SummaryQuestionRow {
   warning_count: number;
   group_id: string | null;
   pin_position: boolean;
+  min_score?: string | null;
+  variant_key?: string;
+  verification_status?: string;
 }
 
 export interface SummaryNode {
@@ -208,8 +268,13 @@ export interface PaperReport {
     by_type: Record<string, number>;
     missing_solutions: number;
     presets: { ref: string; name: string; count: number }[];
+    min_score?: string | null;
+    delivered?: { question_count: number; max_score: string };
   };
   sections: SummaryNode[];
+  duplicates?: { hash: string; items: ReportItemRef[] }[];
+  unverified?: (ReportItemRef & { status: string })[];
+  missing_assets?: { asset_id: string; used_in: unknown[] }[];
   issues: SummaryIssue[];
   error_count: number;
   warning_count: number;

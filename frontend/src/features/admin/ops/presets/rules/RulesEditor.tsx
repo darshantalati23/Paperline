@@ -6,6 +6,7 @@ import { IssueList, issuesUnder } from '../../shared/bits';
 import type { Params } from '../../types';
 import { ActionEditor } from './ActionEditor';
 import { ConditionEditor } from './ConditionEditor';
+import type { RuleStats } from '../policyTypes';
 import { describeAction, describeCondition, newRule, type Action, type Rule } from './ruleModel';
 
 const MAX_RULES = 50;
@@ -15,6 +16,7 @@ interface Props {
   onChange: (next: Params) => void;
   optionIds: string[];
   issues: Issue[];
+  stats?: RuleStats | null;
 }
 
 /**
@@ -22,7 +24,8 @@ interface Props {
  * can be reordered by dragging the handle or with the Move up / Move down buttons, which keep the
  * editor usable from the keyboard and on touch screens.
  */
-export function RulesEditor({ params, onChange, optionIds, issues }: Props) {
+export function RulesEditor({ params, onChange, optionIds, issues, stats = null }: Props) {
+  const ruleStats = stats?.kind === 'rules' ? stats : null;
   const rules = (params.rules as Rule[] | undefined) ?? [];
   const defaultAction = (params.default as Action | undefined) ?? { type: 'score', value: '0' };
   const sensors = useSensors(
@@ -76,6 +79,7 @@ export function RulesEditor({ params, onChange, optionIds, issues }: Props) {
                 rule={rule}
                 optionIds={optionIds}
                 issues={issuesUnder(issues, `params.rules[${i}]`)}
+                fires={ruleStats?.items[i] ? { ...ruleStats.items[i], total: ruleStats.total } : null}
                 onChange={(next) => setRules(rules.map((r, j) => (j === i ? next : r)))}
                 onMove={(delta) => move(i, i + delta)}
                 onRemove={() => setRules(rules.filter((_, j) => j !== i))}
@@ -95,6 +99,14 @@ export function RulesEditor({ params, onChange, optionIds, issues }: Props) {
         <h4 id="rules-default-title">Default outcome (required)</h4>
         <p className="ops-hint">Applies when no rule above matches.</p>
         <ActionEditor name="Default outcome" value={defaultAction} onChange={(a) => onChange({ ...params, default: a })} />
+        {ruleStats && (
+          <p className={`ops-hint mt-1 ${ruleStats.default_fires === 0 ? 'pb-warn-text' : ''}`}>
+            {ruleStats.default_fires === 0
+              ? `The default is never used for the sample question: every one of the ${ruleStats.total} selections is decided by a rule.`
+              : `The default decides ${ruleStats.default_fires} of ${ruleStats.total} selections of the sample question.`}
+            {ruleStats.blank_uses_default && ' A blank answer falls through to the default; add a "nothing selected" rule to treat blanks separately.'}
+          </p>
+        )}
         <IssueList issues={issuesUnder(issues, 'params.default')} />
         <div className="ops-grid-2 mt-3">
           {field('min_score')}
@@ -115,8 +127,9 @@ function RuleCard(props: {
   onChange: (r: Rule) => void;
   onMove: (delta: number) => void;
   onRemove: () => void;
+  fires: { matches: number; fires: number; shadowed_by: number[]; total: number } | null;
 }) {
-  const { id, index, count, rule, optionIds, issues, onChange, onMove, onRemove } = props;
+  const { id, index, count, rule, optionIds, issues, fires, onChange, onMove, onRemove } = props;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
   const n = index + 1;
   const hasError = issues.some((i) => i.level === 'error');
@@ -173,6 +186,15 @@ function RuleCard(props: {
           <ActionEditor name={`Rule ${n} outcome`} value={rule.then} onChange={(then) => onChange({ ...rule, then })} />
         </div>
       </div>
+      {fires && (
+        <p className={`pb-fires ${fires.fires === 0 ? 'is-dead' : ''}`} data-testid={`rule-fires-${n}`}>
+          Decides <strong>{fires.fires} of {fires.total}</strong> selections of the sample question
+          {fires.matches > fires.fires && fires.fires > 0 && ` (it also matches ${fires.matches - fires.fires} that earlier rule${fires.shadowed_by.length === 1 ? '' : 's'} ${fires.shadowed_by.map((j) => j + 1).join(', ')} already decide)`}
+          {fires.fires === 0 && fires.matches > 0 && `: ${fires.matches === 1 ? 'the only selection it matches is' : `all ${fires.matches} selections it matches are`} already decided by earlier rule${fires.shadowed_by.length === 1 ? '' : 's'} ${fires.shadowed_by.map((j) => j + 1).join(', ')}, so it can never fire`}
+          {fires.fires === 0 && fires.matches === 0 && ': it matches no selection at all'}
+          .
+        </p>
+      )}
       <IssueList issues={issues} />
     </li>
   );

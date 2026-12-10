@@ -1,37 +1,69 @@
-# Render blueprint (free tier). Review before applying; nothing is deployed
-# automatically from this repository.
+# Render blueprint: a single Docker web service (free tier).
 #
-# Uploaded images need durable private storage: Render's free web services
-# have an ephemeral filesystem, so configure an S3-compatible private bucket
-# (PAPERLINE_S3_* variables, see docs/DEPLOYMENT.md) before real use.
-databases:
-  - name: paperline-db
-    plan: free
-    databaseName: paperline
-    user: paperline
-
+# * PostgreSQL is Neon (external). Render's own database is NOT used:
+#   supply DATABASE_URL (Neon *pooled* URL, ?sslmode=require) in the dashboard.
+# * The browser talks to Vercel; Vercel rewrites /api/* to this service
+#   (see vercel.json and docs/DEPLOYMENT.md). Nothing deploys automatically.
+# * Variables marked `sync: false` are prompted for / set by hand and are
+#   never stored in this repository.
 services:
   - type: web
-    name: paperline
+    name: paperline-api
     runtime: docker
     plan: free
+    # Liveness only (no database access, so it never wakes Neon). /api/ready
+    # additionally checks the database and the object store.
     healthCheckPath: /api/health
     envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: paperline-db
-          property: connectionString
       - key: DJANGO_SECRET_KEY
         generateValue: true
       - key: DJANGO_DEBUG
         value: "0"
+      # Exact host of this Render service (no scheme, no wildcard).
       - key: DJANGO_ALLOWED_HOSTS
-        value: paperline.onrender.com
+        sync: false
+      # The Vercel origin(s) the browser uses, e.g. https://paperline.vercel.app
       - key: DJANGO_CSRF_TRUSTED_ORIGINS
-        value: https://paperline.onrender.com
+        sync: false
       - key: DJANGO_SECURE_COOKIES
         value: "1"
-      - key: SEED_DEMO
-        value: "0"
+      - key: DJANGO_HSTS_SECONDS
+        value: "0"        # raise (e.g. 31536000) once HTTPS is verified end to end
+      # Vercel -> Render: two proxies append to X-Forwarded-For.
+      - key: PAPERLINE_TRUSTED_PROXIES
+        value: "2"
+      # Neon pooled URL (host contains "-pooler"), with ?sslmode=require.
+      - key: DATABASE_URL
+        sync: false
+      # Neon direct (non-pooled) URL, used only by the migrate step on start.
+      - key: DATABASE_MIGRATION_URL
+        sync: false
+      - key: DB_CONN_MAX_AGE
+        value: "60"
+      # Free tier: ~512 MB. Two workers, recycled regularly.
       - key: WEB_CONCURRENCY
         value: "2"
+      - key: GUNICORN_MAX_REQUESTS
+        value: "500"
+      - key: PAPERLINE_CACHE
+        value: db         # share login/API throttle counters between the 2 workers
+      # Private Cloudflare R2 bucket (uploaded images + import staging).
+      - key: PAPERLINE_S3_BUCKET
+        sync: false
+      - key: PAPERLINE_S3_ENDPOINT
+        sync: false
+      - key: PAPERLINE_S3_REGION
+        value: auto
+      - key: PAPERLINE_S3_ACCESS_KEY_ID
+        sync: false
+      - key: PAPERLINE_S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_S3_ADDRESSING_STYLE
+        value: path
+      # Demo data must never run here.
+      - key: SEED_DEMO
+        value: "0"
+      # One-off first-admin provisioning from the container is OFF by default;
+      # prefer running `manage.py provision_accounts` from a trusted terminal.
+      - key: PAPERLINE_PROVISION
+        value: "0"

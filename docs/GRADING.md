@@ -58,6 +58,8 @@ and `per_wrong` are positive **magnitudes** that are subtracted.
 | `msq_correct_minus_incorrect` | msq | `per_correct`, `per_incorrect`=0, `min_score`/`max_score` (optional), `unanswered`=0 |
 | `msq_combination` | msq | `combinations` [{`options`, `score`}], `default`=0, `unanswered`=0. Exact set match, order irrelevant. |
 | `msq_rules` | msq | `rules`, `default`, `min_score`, `max_score` (all required; see below). Blank answers also run through the rules (use an `unanswered` rule). |
+| `msq_threshold` | msq | `tiers` [{`min_correct`, `score`}], `default`=0, `any_wrong` (optional override), `unanswered`=0 |
+| `msq_groups` | msq | `groups` [{`name`, `options`, `mode`, ...}], `min_score`/`max_score`, `unanswered`=0 |
 | `component` | matching, ordering, multi_numerical | `mode` = `all_or_nothing` (`full` if all parts right else `incorrect`) or `per_component` (`per_component × correct − per_wrong × (attempted − correct)`), `unanswered`=0 |
 
 Unknown params are errors (`extra="forbid"`). `GET /api/admin/grading/strategies`
@@ -132,3 +134,9 @@ question bank is unavailable). Without a `sample`, `validate` uses a built-in sa
 strategy's first applicable type (MSQ: options a–d, correct a and c); option-reference
 findings against that sample are downgraded to warnings. Bounds, summary and truth table are
 withheld while any error exists.
+
+## V2 additions
+
+See `docs/v2/grading.md` for the full definitions: `significant_figures` and `decimal_places` numeric rules (and
+precedence), msq `min_selections`/`max_selections`, `msq_threshold`, `msq_groups`, `rule_stats`, `admin_explanation`
+(private; admin endpoints only) and the five new built-in presets (27 in total).

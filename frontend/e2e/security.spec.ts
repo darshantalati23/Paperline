@@ -26,7 +26,7 @@ function recordBodies(page: Page) {
 test.describe('route and API protection', () => {
   test('a student cannot open any admin page and every admin API answers 403', async ({ browser }) => {
     const page = await (await browser.newContext()).newPage();
-    await login(page, STUDENTS[0].username, STUDENTS[0].password);
+    await login(page, STUDENTS[0].email, STUDENTS[0].password);
     for (const path of ['/admin', '/admin/presets', '/admin/imports', '/admin/questions', '/admin/exams/00000000-0000-0000-0000-000000000000/build']) {
       await page.goto(path);
       await expect(page).not.toHaveURL(/\/admin/);
@@ -67,7 +67,7 @@ test.describe('route and API protection', () => {
     const page = await (await browser.newContext()).newPage();
     await page.goto('/results');
     await expect(page).toHaveURL(/\/login/);
-    await page.getByLabel('Username').fill(STUDENTS[0].username);
+    await page.getByLabel('Email').fill(STUDENTS[0].email);
     await page.getByLabel('Password', { exact: true }).fill(STUDENTS[0].password);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/results$/);
@@ -80,7 +80,7 @@ test.describe.serial('answer-key secrecy and attempt isolation', () => {
 
   test('no solution or answer key reaches the student before release', async ({ browser }) => {
     const admin = await (await browser.newContext()).newPage();
-    await login(admin, ADMIN.username, ADMIN.password);
+    await login(admin, ADMIN.email, ADMIN.password);
     examId = await createPublishedExam(admin, {
       title: uniqueName('E2E secrecy'),
       settings: { timing_mode: 'individual', duration_seconds: 600, opens_at: isoFromNow(-60), latest_start_at: isoFromNow(3600) },
@@ -88,7 +88,7 @@ test.describe.serial('answer-key secrecy and attempt isolation', () => {
 
     const student = await (await browser.newContext()).newPage();
     const bodies = recordBodies(student);
-    await login(student, STUDENTS[0].username, STUDENTS[0].password);
+    await login(student, STUDENTS[0].email, STUDENTS[0].password);
     await student.goto(`/exams/${examId}`);
     await student.getByRole('checkbox', { name: /I have read these instructions/ }).check();
     await student.getByRole('button', { name: 'Start examination' }).click();
@@ -131,7 +131,7 @@ test.describe.serial('answer-key secrecy and attempt isolation', () => {
   test("student B cannot load student A's attempt", async ({ browser }) => {
     expect(attemptId).not.toBe('');
     const rohan = await (await browser.newContext()).newPage();
-    await login(rohan, STUDENTS[1].username, STUDENTS[1].password);
+    await login(rohan, STUDENTS[1].email, STUDENTS[1].password);
     for (const path of ['', '/clock', '/receipt', '/result', '/review']) {
       const r = await rohan.request.get(`/api/student/attempts/${attemptId}${path}`);
       expect(r.status(), `GET attempt${path}`).toBe(404);

@@ -179,7 +179,7 @@ def test_student_result_payload(admin, alice, clk):
     assert d["time_spent_seconds"] == 120 and sum(a["seconds"] for a in d["time_allocation"]) == 120
     assert {a["title"] for a in d["time_allocation"]} == {"Physics", "Chemistry"}
     assert d["topics"][0]["topic"] == "kinematics" and d["topics"][0]["questions"] == 5
-    assert d["rank"] == {"rank": 1, "of": 1}
+    assert (d["rank"]["rank"], d["rank"]["of"]) == (1, 1) and d["rank"]["counts_for_ranking"] is True
     assert d["cohort"]["n"] == 1 and d["cohort"]["small_cohort"] is True and d["cohort"]["incomplete"] is False
     # No per-question correctness anywhere in the payload.
     text = json.dumps(d)

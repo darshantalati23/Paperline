@@ -23,6 +23,9 @@
  *    edit, and if it already equals our desired state we just mark it synced.
  *  - Unsynced edits are mirrored to a persistent store so a refresh, crash or
  *    offline spell cannot lose them.
+ *  - Exceptional pause (409 attempt_paused): writes are HELD, not failed. The
+ *    edits stay queued (and persisted), are never claimed as saved, and are
+ *    sent after `releaseHold()` once the invigilator resumes the attempt.
  */
 import { ApiError } from '@/lib/api';
 import type { ResponsePayload, SavedResponse } from '@/lib/types';
@@ -40,11 +43,14 @@ export interface PersistedEdit {
 export interface UnsyncedStore {
   load(): Record<string, PersistedEdit>;
   save(edits: Record<string, PersistedEdit>): void;
+  /** Remove every local trace of this attempt's unsynced answers. */
+  clear?(): void;
 }
 
 export type QueueNotice =
   | { kind: 'superseded' }
   | { kind: 'closed' }
+  | { kind: 'paused'; pausedAt: string | null }
   | { kind: 'rejected'; qkey: string; code: string; message: string };
 
 export interface Scheduler {
@@ -107,6 +113,7 @@ export class SaveQueue {
   private listeners = new Set<() => void>();
   private snapshot: QueueSnapshot = { responses: {}, status: { status: 'saved', unsynced: 0, halted: false } };
   private halted = false;
+  private held = false;
   private persistEnabled: boolean;
   private flushWaiters: Array<() => void> = [];
   private readonly sched: Scheduler;
@@ -159,7 +166,7 @@ export class SaveQueue {
       else if (anyFailed) status = 'failed';
       else status = 'saving';
     }
-    this.snapshot = { responses, status: { status, unsynced, halted: this.halted } };
+    this.snapshot = { responses, status: { status, unsynced, halted: this.halted, held: this.held } };
     this.listeners.forEach((l) => l());
     this.persist();
     if (unsynced === 0) this.releaseWaiters();
@@ -215,7 +222,8 @@ export class SaveQueue {
   /** Forget persisted edits (attempt finished: they can never be sent). */
   discardPersisted(): void {
     this.persistEnabled = false;
-    this.deps.store?.save({});
+    if (this.deps.store?.clear) this.deps.store.clear();
+    else this.deps.store?.save({});
   }
 
   hasEntry(key: string): boolean {
@@ -265,6 +273,26 @@ export class SaveQueue {
     this.emit();
   }
 
+  /** Hold writes while the attempt is paused by an invigilator. Edits are kept and shown as unsynced. */
+  hold(): void {
+    if (this.held) return;
+    this.held = true;
+    for (const e of this.entries.values()) this.clearTimers(e);
+    this.emit();
+    this.releaseWaiters();
+  }
+
+  /** The pause is over: send everything that was queued meanwhile (same op ids are fine, replays are safe). */
+  releaseHold(): void {
+    if (!this.held) return;
+    this.held = false;
+    for (const e of this.entries.values()) {
+      e.failures = 0;
+      if (e.syncedSeq < e.seq || e.commitPending) this.schedule(e, 0);
+    }
+    this.emit();
+  }
+
   /** Stop all writes (session superseded / attempt closed). Unsynced edits stay persisted. */
   halt(): void {
     this.halted = true;
@@ -286,7 +314,7 @@ export class SaveQueue {
 
   /** Forget retry back-off and send everything now (online event, "Retry" button). */
   retryAll(): void {
-    if (this.halted) return;
+    if (this.halted || this.held) return;
     for (const e of this.entries.values()) {
       if (e.syncedSeq < e.seq) {
         e.failedPermanently = false;
@@ -303,7 +331,7 @@ export class SaveQueue {
    * before navigation and submission.
    */
   flush(timeoutMs = 5000): Promise<boolean> {
-    if (this.halted) return Promise.resolve(this.snapshot.status.unsynced === 0);
+    if (this.halted || this.held) return Promise.resolve(this.snapshot.status.unsynced === 0);
     for (const e of this.entries.values()) {
       if (e.syncedSeq < e.seq && !e.requestActive) {
         this.clearTimers(e);
@@ -371,7 +399,7 @@ export class SaveQueue {
   }
 
   private schedule(e: Entry, delay: number): void {
-    if (this.halted) return;
+    if (this.halted || this.held) return;
     if (e.timer) this.sched.clear(e.timer);
     if (e.requestActive) {
       // The in-flight request will pick up the newest desired state when it ends.
@@ -387,7 +415,7 @@ export class SaveQueue {
   }
 
   private async send(e: Entry): Promise<void> {
-    if (this.halted || e.requestActive || e.syncedSeq >= e.seq && !e.commitPending) return;
+    if (this.halted || this.held || e.requestActive || (e.syncedSeq >= e.seq && !e.commitPending)) return;
     // Reuse the failed request verbatim if nothing changed since; otherwise a new request.
     let req: Inflight;
     if (e.retryBody && e.retryBody.seq === e.seq) {
@@ -457,6 +485,14 @@ export class SaveQueue {
         this.halt();
         this.deps.notify({ kind: 'closed' });
         return;
+      case 'attempt_paused': {
+        // Not a failure of the edit: keep it queued and replay it verbatim after the resume.
+        e.retryBody = req;
+        const at = (err.details as { paused_at?: string } | undefined)?.paused_at ?? null;
+        this.hold();
+        this.deps.notify({ kind: 'paused', pausedAt: at });
+        return;
+      }
       case 'stale_revision': {
         e.staleCount++;
         if (e.staleCount > 3) return this.failPermanent(e, err);
@@ -477,6 +513,10 @@ export class SaveQueue {
       case 'section_locked':
       case 'navigation_forbidden':
       case 'invalid_response':
+      case 'response_limit_reached':
+      case 'question_time_expired':
+      case 'read_only_revisit':
+      case 'section_not_selected':
         return this.rejectEdit(e, err.code, err.message);
       default:
         return this.failPermanent(e, err);
@@ -532,22 +572,84 @@ export class SaveQueue {
   }
 }
 
-/** localStorage-backed store, keyed per attempt. Tolerates storage being unavailable. */
-export function localStorageStore(attemptId: string): UnsyncedStore {
-  const key = `paperline.unsynced.${attemptId}`;
+/** Storage keys for unsynced edits. Scoped by user AND attempt so one person's answers can never be restored for another. */
+export const unsyncedKey = (userId: number | string, attemptId: string) => `paperline.unsynced.${userId}.${attemptId}`;
+const legacyUnsyncedKey = (attemptId: string) => `paperline.unsynced.${attemptId}`;
+const OWNER_KEY = 'paperline.auth.user'; // written by lib/localData.syncLocalDataOwner
+
+interface StoredEnvelope {
+  v: 2;
+  userId: string;
+  attemptId: string;
+  edits: Record<string, PersistedEdit>;
+}
+
+function isEdits(x: unknown): x is Record<string, PersistedEdit> {
+  return !!x && typeof x === 'object' && !Array.isArray(x);
+}
+
+/**
+ * Pre-V2 builds stored edits unscoped under `paperline.unsynced.<attemptId>`. Such a record is only
+ * adopted when this browser's recorded owner is the current user (otherwise it is deleted unread);
+ * either way the legacy key is removed so it can never be restored for somebody else.
+ */
+export function migrateLegacyUnsynced(userId: number | string, attemptId: string, storage: Storage = localStorage): void {
+  try {
+    const legacy = storage.getItem(legacyUnsyncedKey(attemptId));
+    if (legacy === null) return;
+    storage.removeItem(legacyUnsyncedKey(attemptId));
+    const owner = storage.getItem(OWNER_KEY);
+    if (owner === null || owner !== String(userId)) return;
+    if (storage.getItem(unsyncedKey(userId, attemptId)) !== null) return;
+    const edits = JSON.parse(legacy) as unknown;
+    if (!isEdits(edits) || Object.keys(edits).length === 0) return;
+    const env: StoredEnvelope = { v: 2, userId: String(userId), attemptId, edits };
+    storage.setItem(unsyncedKey(userId, attemptId), JSON.stringify(env));
+  } catch {
+    /* unreadable legacy data is simply ignored */
+  }
+}
+
+/** Remove every local trace of one attempt's unsynced answers (new and legacy keys). */
+export function clearUnsynced(userId: number | string, attemptId: string, storage: Storage = localStorage): void {
+  try {
+    storage.removeItem(unsyncedKey(userId, attemptId));
+    storage.removeItem(legacyUnsyncedKey(attemptId));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Read persisted edits for this user + attempt only. Wrong owner/attempt or malformed data yields nothing. */
+export function loadUnsynced(userId: number | string, attemptId: string, storage: Storage = localStorage): Record<string, PersistedEdit> {
+  try {
+    const raw = storage.getItem(unsyncedKey(userId, attemptId));
+    if (!raw) return {};
+    const env = JSON.parse(raw) as Partial<StoredEnvelope>;
+    if (env?.v !== 2 || env.userId !== String(userId) || env.attemptId !== attemptId || !isEdits(env.edits)) return {};
+    return env.edits;
+  } catch {
+    return {};
+  }
+}
+
+/** localStorage-backed store, keyed per user and attempt. Tolerates storage being unavailable. */
+export function localStorageStore(userId: number | string, attemptId: string): UnsyncedStore {
+  const key = unsyncedKey(userId, attemptId);
   return {
     load() {
-      try {
-        const raw = localStorage.getItem(key);
-        return raw ? (JSON.parse(raw) as Record<string, PersistedEdit>) : {};
-      } catch {
-        return {};
-      }
+      return loadUnsynced(userId, attemptId);
+    },
+    clear() {
+      clearUnsynced(userId, attemptId);
     },
     save(edits) {
       try {
         if (Object.keys(edits).length === 0) localStorage.removeItem(key);
-        else localStorage.setItem(key, JSON.stringify(edits));
+        else {
+          const env: StoredEnvelope = { v: 2, userId: String(userId), attemptId, edits };
+          localStorage.setItem(key, JSON.stringify(env));
+        }
       } catch {
         /* storage full / blocked: autosave still works, only crash-recovery is lost */
       }

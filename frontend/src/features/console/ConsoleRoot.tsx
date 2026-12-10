@@ -8,6 +8,7 @@ import { FinishSectionDialog, IntegrityDialog, InstructionsDialog, SessionDialog
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { Palette } from './components/Palette';
+import { AnnouncementBar, AnnouncementsDialog, ChoiceConfirmDialog, ChoiceScreen, CloseNoticeDialog, PauseOverlay } from './components/V2Panels';
 import { QuestionPane } from './components/QuestionPane';
 import { SectionBar } from './components/SectionBar';
 import { WaitingScreen } from './components/WaitingScreen';
@@ -57,6 +58,9 @@ export function ConsoleRoot({ api }: { api: ConsoleApi }) {
 
   const calc = c.policies?.calculator ?? 'none';
   const showContent = !c.waiting && c.currentQuestion;
+  // Optional sections: the selection screen replaces the question area until the choice is made
+  // (it can be postponed only while other sections are open).
+  const showChoice = c.choicePending && (c.choiceOpen || !showContent);
 
   return (
     <>
@@ -69,10 +73,17 @@ export function ConsoleRoot({ api }: { api: ConsoleApi }) {
       <div className={`cbt-root ${api.preview ? 'is-preview' : ''}`}>
         <Header c={c} />
         <SectionBar c={c} />
-        {showContent ? (
+        {showChoice ? (
+          <main className="cbt-main" style={{ gridColumn: '1 / -1' }} aria-label="Choose sections">
+            <Banner banner={c.banner} onDismiss={c.dismissBanner} />
+            <AnnouncementBar c={c} />
+            <ChoiceScreen c={c} canDefer={!!showContent} />
+          </main>
+        ) : showContent ? (
           <>
             <main className="cbt-main" aria-label="Question">
               <Banner banner={c.banner} onDismiss={c.dismissBanner} />
+              <AnnouncementBar c={c} />
               <QuestionPane c={c} />
             </main>
             <Palette c={c} />
@@ -81,6 +92,7 @@ export function ConsoleRoot({ api }: { api: ConsoleApi }) {
         ) : (
           <main className="cbt-main" style={{ gridColumn: '1 / -1' }}>
             <Banner banner={c.banner} onDismiss={c.dismissBanner} />
+            <AnnouncementBar c={c} />
             {c.waiting ? <WaitingScreen c={c} /> : <p style={{ padding: 20 }}>No questions are available.</p>}
           </main>
         )}
@@ -94,6 +106,10 @@ export function ConsoleRoot({ api }: { api: ConsoleApi }) {
       <TimeUpDialog c={c} />
       <SessionDialog c={c} />
       <IntegrityDialog c={c} />
+      <ChoiceConfirmDialog c={c} />
+      <AnnouncementsDialog c={c} />
+      <CloseNoticeDialog c={c} />
+      <PauseOverlay c={c} />
     </>
   );
 }

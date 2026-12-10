@@ -21,6 +21,7 @@ class ImportStatus(models.TextChoices):
     VALID = "valid", "Validated, ready to commit"
     COMMITTED = "committed", "Committed"
     DISCARDED = "discarded", "Discarded"
+    EXPIRED = "expired", "Expired (never committed)"
 
 
 class ImportJob(models.Model):
@@ -36,7 +37,7 @@ class ImportJob(models.Model):
     manifest = models.JSONField(default=dict, blank=True)
     # {"errors": [...], "warnings": [...]} each with path / question id / message.
     report = models.JSONField(default=dict, blank=True)
-    # Directory holding validated staged asset files until commit/discard.
+    # Storage prefix (``storages["imports"]``) holding validated staged images until commit/discard.
     staging_dir = models.CharField(max_length=500, blank=True)
     committed_at = models.DateTimeField(null=True, blank=True)
     committed_exam = models.ForeignKey(

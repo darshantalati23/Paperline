@@ -51,7 +51,8 @@ class Exam(models.Model):
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     instructions_md = models.TextField(blank=True)
-    template_key = models.CharField(max_length=32, blank=True)
+    # Built-in template key, or ``user:<uuid>`` for a user-defined template.
+    template_key = models.CharField(max_length=64, blank=True)
     status = models.CharField(max_length=16, choices=ExamStatus.choices, default=ExamStatus.DRAFT)
 
     # --- Timing (authoritative values are UTC) ---------------------------
@@ -67,6 +68,10 @@ class Exam(models.Model):
     allow_shortened_attempts = models.BooleanField(default=False)
     # Top-level sections have their own fixed, sequential time windows.
     sectional_timing = models.BooleanField(default=False)
+    # Hard close: no attempt (including accommodations and retakes) may run past
+    # ``closes_at``. Without it ``closes_at`` only limits when attempts may start
+    # (window mode also truncates the attempt, as in V1).
+    hard_close = models.BooleanField(default=False)
 
     # Navigation, shuffling, integrity, warnings, calculator ... validated by
     # ``apps.exams.policies.ExamPolicies`` (pydantic).
@@ -134,6 +139,9 @@ class ExamItem(models.Model):
     order = models.PositiveIntegerField(default=0)
     # Keep this question at its authored position when questions are shuffled.
     pin_position = models.BooleanField(default=False)
+    # Items of one node that share a non-empty variant key are alternatives:
+    # exactly one is delivered per attempt (see apps.attempts.ordering).
+    variant_key = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         ordering = ["order"]
@@ -163,3 +171,44 @@ class ExamVersion(models.Model):
         if self.pk is not None and not self._state.adding:
             raise RuntimeError("Published examination versions are immutable.")
         super().save(*args, **kwargs)
+
+
+class Accommodation(models.Model):
+    """Extra time granted to one student for one examination.
+
+    Applied to attempts started *after* it exists (``Attempt.extra_seconds``
+    stores what was actually granted). It never moves a deadline past
+    ``closes_at`` when the exam has a hard close.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    exam = models.ForeignKey(Exam, on_delete=models.CASCADE, related_name="accommodations")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="accommodations")
+    extra_seconds = models.PositiveIntegerField(default=0)
+    note = models.CharField(max_length=500, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [models.UniqueConstraint(fields=["exam", "user"], name="uniq_accommodation_per_student")]
+
+
+class ExamTemplate(models.Model):
+    """A user-defined, reusable exam structure (sections, node policies, exam
+    policies, timing defaults). Never contains questions or dates."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120)
+    description = models.CharField(max_length=500, blank=True)
+    payload = models.JSONField(default=dict)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name", "-created_at"]

@@ -43,7 +43,7 @@ test.describe.serial('complete workflow', () => {
   const box = (name: string) => editor().getByRole('textbox', { name, exact: true });
 
   test('admin creates an examination from "New examination"', async () => {
-    await login(admin, ADMIN.username, ADMIN.password);
+    await login(admin, ADMIN.email, ADMIN.password);
     await expect(admin.getByRole('heading', { name: 'Examinations', level: 1 })).toBeVisible();
     await admin.getByRole('button', { name: 'New examination' }).click();
     await admin.getByLabel('Title').fill(TITLE);
@@ -86,8 +86,8 @@ test.describe.serial('complete workflow', () => {
     await admin.getByLabel('Marks for an incorrect answer').fill('-0.5');
 
     // Before Save: the checks pass, the student-facing line and the table reflect the new numbers.
-    await expect(admin.getByText('Students see:')).toBeVisible();
-    await expect(admin.getByText('+2 correct, −0.5 incorrect, 0 unanswered')).toBeVisible();
+    await expect(admin.getByRole('heading', { name: /What students see/ })).toBeVisible();
+    await expect(admin.getByText('+2 correct, −0.5 incorrect, 0 unanswered').first()).toBeVisible();
     const table = admin.getByRole('table', { name: 'Score for each selection' });
     await expect(table).toBeVisible();
     await expect(table.getByRole('row', { name: /^b 2 Correct/ })).toBeVisible();
@@ -270,8 +270,8 @@ test.describe.serial('complete workflow', () => {
     return answered;
   }
 
-  async function startAs(page: Page, user: { username: string; password: string }) {
-    await login(page, user.username, user.password);
+  async function startAs(page: Page, user: { email: string; password: string }) {
+    await login(page, user.email, user.password);
     await expect(page.getByRole('heading', { name: 'Examinations', level: 1 })).toBeVisible();
     const available = page.getByRole('region', { name: /Available now/ });
     await expect(available.getByRole('link', { name: TITLE, exact: true })).toBeVisible();
@@ -345,12 +345,12 @@ test.describe.serial('complete workflow', () => {
 
   test('admin monitor shows both attempts submitted, then closes the examination', async () => {
     await admin.goto(`/admin/exams/${examId}/monitor`);
-    const stats = admin.locator('dl[aria-label="Attempt counts"]');
+    const stats = admin.locator('dl[aria-label^="Attempt counts"]');
     await expect(stats.locator('div', { hasText: 'Submitted' }).first()).toContainText('2');
     await expect(stats.locator('div', { hasText: 'In progress' }).first()).toContainText('0');
     const rows = admin.getByRole('table', { name: 'Attempts' });
-    await expect(rows.getByRole('row', { name: /Asha Verma \(demo\)/ })).toBeVisible();
-    await expect(rows.getByRole('row', { name: /Rohan Iyer \(demo\)/ })).toBeVisible();
+    await expect(rows.getByRole('row', { name: /Student A/ })).toBeVisible();
+    await expect(rows.getByRole('row', { name: /Student B/ })).toBeVisible();
 
     await admin.getByRole('button', { name: 'Close examination' }).click();
     await admin.getByRole('dialog', { name: 'Close the examination?' }).getByRole('button', { name: 'Close examination' }).click();
@@ -361,18 +361,20 @@ test.describe.serial('complete workflow', () => {
   test('admin results: release scores and solutions, two rows, CSV export works', async () => {
     await admin.getByRole('link', { name: 'Results', exact: true }).click();
     await expect(admin.getByRole('heading', { name: 'Release to students' })).toBeVisible();
-    await admin.getByRole('button', { name: 'Release scores' }).click();
-    await expect(admin.getByRole('button', { name: 'Withdraw scores' })).toBeVisible();
-    await admin.getByRole('button', { name: 'Release solutions' }).click();
-    await expect(admin.getByRole('button', { name: 'Withdraw solutions' })).toBeVisible();
+    for (const flag of [/^Scores/, /^Breakdown/, /^Ranks/, /^Cohort statistics/, /^Own responses/, /^Answer keys/, /^Worked solutions/]) {
+      await admin.getByRole('checkbox', { name: flag }).check();
+    }
+    await admin.getByRole('button', { name: 'Save release settings' }).click();
+    await expect(admin.getByText('Release settings saved.')).toBeVisible();
+    await expect(admin.getByText(/^Released/).first()).toBeVisible();
 
     const table = admin.getByRole('table', { name: 'Results per student' });
     await expect(table.getByRole('row')).toHaveCount(3); // header + two students
     // Hand computation from the marking scheme at the top of this file:
     //   asha  = Beta +2, Prime {2,3} = the full correct set +4, Gravity 9.8 +4, 13 blanks 0  -> 10
     //   rohan = Beta wrong -0.5, Prime {2,4} contains a wrong option -2, Gravity 5 wrong 0   -> -2.5
-    await expect(table.getByRole('row', { name: /Asha Verma/ })).toContainText(/\b10\b/);
-    await expect(table.getByRole('row', { name: /Rohan Iyer/ })).toContainText('−2.5');
+    await expect(table.getByRole('row', { name: /Student A a@paperline/ })).toContainText(/\b10\b/);
+    await expect(table.getByRole('row', { name: /Student B b@paperline/ })).toContainText('−2.5');
 
     const href = await admin.getByRole('link', { name: 'Export CSV' }).getAttribute('href');
     expect(href).toBeTruthy();
@@ -380,18 +382,18 @@ test.describe.serial('complete workflow', () => {
     expect(csv.status()).toBe(200);
     expect(csv.headers()['content-type']).toContain('text/csv');
     const body = await csv.text();
-    expect(body).toContain('asha');
-    expect(body).toContain('rohan');
+    expect(body).toContain('a@paperline.com');
+    expect(body).toContain('b@paperline.com');
   });
 
   test('student asha sees her result (score, rank, cohort) and the review with key and solution', async ({ browser }) => {
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
-    await login(page, STUDENTS[0].username, STUDENTS[0].password);
+    await login(page, STUDENTS[0].email, STUDENTS[0].password);
     await page.getByRole('link', { name: `View result for ${TITLE}` }).click();
     await expect(page.getByRole('heading', { name: TITLE, level: 1 })).toBeVisible();
 
-    // asha: Beta correct +2; Prime {2,3} is the full correct set +4; Gravity 9.8 correct +4; 13 imported questions blank (0).
-    await expect(page.locator('.stu-score-value')).toHaveText(/^10\s*\/\s*52$/);
+    // asha: Beta correct +2; Prime {2,3} is the full correct set +4; Gravity 9.8 correct +4; the imported questions blank (0). Maximum 72 = delivered paper: pool draws 3 of 5, the optional section counts its best 2 of 3.
+    await expect(page.locator('.stu-score-value')).toHaveText(/^10\s*\/\s*72$/);
     await expect(page.getByText('Rank', { exact: true }).locator('..')).toContainText('1 of 2');
     await expect(page.getByText('Participants', { exact: true }).locator('..')).toContainText('2');
 

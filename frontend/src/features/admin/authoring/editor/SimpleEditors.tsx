@@ -1,11 +1,10 @@
 /** Editors for true/false, numerical, short text, matching, ordering and multi-numerical questions. */
 import { Checkbox, TextField } from '@/components/ui';
-import type { NumericRule } from '@/lib/types';
 import { newRule, nextId } from '../defaults';
 import { Icon, ICONS, RowButtons, arrayMove } from './common';
 import { MarkdownField } from './MarkdownField';
 import { SortableList } from './SortableList';
-import { PartialRules, RuleList, type PartialRule } from './NumericRules';
+import { PartialRules, RuleList, type AnyNumericRule, type PartialRule } from './NumericRules';
 
 interface EditorProps {
   definition: Record<string, unknown>;
@@ -33,7 +32,7 @@ export function TrueFalseEditor({ answerKey, definition, onChange }: EditorProps
 // --- Numerical --------------------------------------------------------------------------
 
 export function NumericalEditor({ definition, answerKey, onChange }: EditorProps) {
-  const accepted = (answerKey.accepted as NumericRule[]) ?? [];
+  const accepted = (answerKey.accepted as AnyNumericRule[]) ?? [];
   const partial = (answerKey.partial as PartialRule[]) ?? [];
   const setKey = (patch: Record<string, unknown>) => {
     const next: Record<string, unknown> = { ...answerKey, ...patch };
@@ -59,12 +58,18 @@ export function NumericalEditor({ definition, answerKey, onChange }: EditorProps
       </div>
       <div>
         <h4 className="au-section-title mb-1">Accepted answers</h4>
-        <p className="mb-2 text-xs text-mute">Any matching rule earns full marks.</p>
+        <p className="mb-2 text-xs text-mute">
+          Any matching rule earns full marks. Use <strong>Significant figures</strong> or <strong>Decimal places</strong> when the way the
+          number is written matters (a trailing zero counts as typed). Checks run in this order: accepted rules, then the partial-credit rules below.
+        </p>
         <RuleList label="Accepted rule" rules={accepted} onChange={(r) => setKey({ accepted: r })} />
       </div>
       <div>
         <h4 className="au-section-title mb-1">Partial credit (optional)</h4>
-        <p className="mb-2 text-xs text-mute">Values that earn a fraction of the full marks, such as a nearby range.</p>
+        <p className="mb-2 text-xs text-mute">
+          Values that earn a fraction of the full marks, such as a nearby range or the right value written with the wrong precision.
+          Rules are tried top to bottom and the first match decides, so list the most specific one first.
+        </p>
         <PartialRules partial={partial} onChange={(p) => setKey({ partial: p })} />
       </div>
     </div>
@@ -207,10 +212,10 @@ interface Field { id: string; label: string; unit?: string }
 
 export function MultiNumericalEditor({ definition, answerKey, onChange }: EditorProps) {
   const fields = (definition.fields as Field[]) ?? [];
-  const keyFields = (answerKey.fields as Record<string, { accepted: NumericRule[] }>) ?? {};
+  const keyFields = (answerKey.fields as Record<string, { accepted: AnyNumericRule[] }>) ?? {};
   const emit = (next: Field[], keys = keyFields) => {
-    const clean: Record<string, { accepted: NumericRule[] }> = {};
-    for (const f of next) clean[f.id] = keys[f.id] ?? { accepted: [newRule() as NumericRule] };
+    const clean: Record<string, { accepted: AnyNumericRule[] }> = {};
+    for (const f of next) clean[f.id] = keys[f.id] ?? { accepted: [newRule() as AnyNumericRule] };
     onChange({ ...definition, fields: next }, { ...answerKey, fields: clean });
   };
   return (

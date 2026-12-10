@@ -495,7 +495,7 @@ def build_released_exam(actor) -> str:
     if exam is None:
         return f"exists: {title}"
     real_now = clock.now()
-    exam.description = "Already taken by both demo students; closed with scores and solutions released."
+    exam.description = "Already taken by three demo students; closed with scores and solutions released."
     exam.timing_mode = "window"
     exam.duration_seconds = 30 * 60
     exam.opens_at = real_now - timedelta(days=3)
@@ -540,13 +540,16 @@ def build_released_exam(actor) -> str:
 
     # Each student's answers: (payload, marked_for_review, seconds spent before moving on).
     scripts = {
-        "asha": [({"selected": "b"}, False, 40), ({"selected": ["a", "c"]}, True, 110),
-                 ({"value": "19.6"}, False, 75), ({"value": True}, False, 15), ({"value": "Inertia"}, False, 25)],
-        "rohan": [({"selected": "b"}, False, 70), ({"selected": ["a", "b"]}, False, 95),
-                  ({"value": "39.2"}, False, 120), ({"value": True}, False, 30), (None, False, 10)],
+        "a@paperline.com": [({"selected": "b"}, False, 40), ({"selected": ["a", "c"]}, True, 110),
+                            ({"value": "19.6"}, False, 75), ({"value": True}, False, 15), ({"value": "Inertia"}, False, 25)],
+        "b@paperline.com": [({"selected": "b"}, False, 70), ({"selected": ["a", "b"]}, False, 95),
+                            ({"value": "39.2"}, False, 120), ({"value": True}, False, 30), (None, False, 10)],
+        # Student C: third distinct pattern (wrong option, partly right multi-select, right number, wrong T/F, wrong text).
+        "c@paperline.com": [({"selected": "d"}, True, 55), ({"selected": ["c", "d"]}, False, 140),
+                            ({"value": "19.6"}, False, 85), ({"value": False}, True, 25), ({"value": "Momentum"}, False, 20)],
     }
-    for offset, (username, answers) in enumerate(scripts.items()):
-        student = User.objects.get(username=username)
+    for offset, (email, answers) in enumerate(scripts.items()):
+        student = User.objects.get(email__iexact=email)
         with simulated_clock(real_now - timedelta(days=1, hours=2 - offset)) as sim:
             started = attempt_services.start_attempt(user=student, exam_id=exam.id, acknowledged=True)
             attempt_id, token = started["attempt_id"], started["session_token"]
@@ -569,7 +572,7 @@ def build_released_exam(actor) -> str:
 def seed_demo_exams() -> list[str]:
     from apps.accounts.models import User
 
-    actor = User.objects.get(username="setter")
+    actor = User.objects.get(email__iexact="admin@paperline.com")
     lines = []
     for builder in (build_mechanics_exam, build_aptitude_exam, build_global_exam, build_released_exam):
         with transaction.atomic():

@@ -41,6 +41,9 @@ class Attempt(models.Model):
     exam_version = models.ForeignKey("exams.ExamVersion", on_delete=models.PROTECT, related_name="attempts")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="attempts")
 
+    # 1-based attempt number per (exam, user); retakes increase it.
+    number = models.PositiveIntegerField(default=1)
+
     status = models.CharField(max_length=16, choices=AttemptStatus.choices, default=AttemptStatus.IN_PROGRESS)
     submit_reason = models.CharField(max_length=16, choices=SubmitReason.choices, blank=True)
 
@@ -49,6 +52,11 @@ class Attempt(models.Model):
     # None for untimed practice attempts without a closing time.
     deadline_at = models.DateTimeField(null=True, blank=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
+    # Seconds granted by an accommodation when the attempt started.
+    extra_seconds = models.PositiveIntegerField(default=0)
+    # Exceptional pause: set while paused; the clock is frozen at this instant.
+    paused_at = models.DateTimeField(null=True, blank=True)
+    paused_total_seconds = models.PositiveIntegerField(default=0)
 
     # [{"section_id": ..., "starts_at": iso, "ends_at": iso}] for sectional timing.
     section_windows = models.JSONField(default=list, blank=True)
@@ -75,8 +83,13 @@ class Attempt(models.Model):
     class Meta:
         ordering = ["-started_at"]
         constraints = [
-            # Version 1: one attempt per student per examination.
-            models.UniqueConstraint(fields=["exam", "user"], name="uniq_attempt_per_student"),
+            models.UniqueConstraint(fields=["exam", "user", "number"], name="uniq_attempt_number"),
+            # At most one running attempt per (exam, user).
+            models.UniqueConstraint(
+                fields=["exam", "user"],
+                condition=models.Q(status="in_progress"),
+                name="uniq_active_attempt",
+            ),
         ]
         indexes = [models.Index(fields=["exam", "status"])]
 

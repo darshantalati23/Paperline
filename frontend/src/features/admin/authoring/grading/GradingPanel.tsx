@@ -16,6 +16,7 @@ import type { Preset, PresetVersion } from '../types';
 import type { QuestionDraft } from '../useQuestionDraft';
 import { IssueList, TruthTable } from './Issues';
 import { ParamsForm } from './ParamsForm';
+import { useExplain } from './useExplain';
 import { useValidation } from './useValidation';
 
 type Override = Record<string, unknown> | null;
@@ -44,6 +45,19 @@ export function GradingPanel({ draft }: { draft: QuestionDraft }) {
           type: question.type, content_md: fields.content_md, definition: fields.definition,
           answer_key: fields.answer_key, solution_md: fields.solution_md,
           preset: effective.preset, params_override: effective.params, group_id: fields.group_id,
+        }
+      : null,
+  );
+
+  const explainPreset = effective ? findVersion(catalogue?.presets ?? [], effective.preset) : null;
+  const explain = useExplain(
+    question && fields && explainPreset
+      ? {
+          strategy: explainPreset.version.strategy,
+          params: { ...explainPreset.version.params, ...(effective?.params ?? {}) },
+          type: question.type,
+          definition: fields.definition,
+          answer_key: fields.answer_key,
         }
       : null,
   );
@@ -129,12 +143,36 @@ export function GradingPanel({ draft }: { draft: QuestionDraft }) {
           <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
             <dt className="text-soft">Maximum</dt><dd className="tabular">{formatScore(bounds.max_score)}</dd>
             <dt className="text-soft">Minimum</dt><dd className="tabular">{formatScore(bounds.min_score)}</dd>
-            <dt className="text-soft">Students see</dt><dd>{bounds.marking_summary}</dd>
+            <dt className="text-soft">Students see <span className="tag tag-success">public</span></dt><dd>{bounds.marking_summary}</dd>
           </dl>
         ) : (
           <p className="mt-1 text-sm text-mute">{validation.pending ? 'Checking…' : 'Marks appear once the question has no errors.'}</p>
         )}
       </section>
+
+      {explain?.admin_explanation && (
+        <section aria-label="How this question is marked" className="rounded-[5px] border border-line border-l-[3px] border-l-warning bg-white p-3">
+          <h3 className="au-section-title">
+            How this question is marked <span className="tag tag-warning">private: staff only</span>
+          </h3>
+          <p className="mt-1 whitespace-pre-line text-sm" data-testid="question-admin-explanation">{explain.admin_explanation}</p>
+          {explain.rule_stats && explain.rule_stats.items.length > 0 && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-sm font-medium">Which rules decide the score ({explain.rule_stats.total} possible selections)</summary>
+              <ul className="mt-1 grid gap-0.5 text-sm" aria-label="Rule precedence">
+                {explain.rule_stats.items.map((it) => (
+                  <li key={it.index} className={it.fires === 0 ? 'text-warning' : ''}>
+                    {it.index + 1}. {it.label}: decides {it.fires} of {explain.rule_stats!.total}
+                    {it.fires === 0 && (it.matches > 0 ? ` (every selection it matches is decided by earlier rule ${it.shadowed_by.map((j) => j + 1).join(', ')})` : ' (never matches)')}
+                  </li>
+                ))}
+                <li className="text-soft">Default: decides {explain.rule_stats.default_fires} of {explain.rule_stats.total}</li>
+              </ul>
+            </details>
+          )}
+          <p className="mt-1 text-xs text-mute">Students never receive this text; they see only the marking line above.</p>
+        </section>
+      )}
 
       {differs && (
         <div className="notice notice-warning grid gap-2" role="group" aria-label="Pending grading change">

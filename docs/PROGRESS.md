@@ -73,3 +73,51 @@ Psychometrics (item difficulty/discrimination), behavioural classifications, det
 advanced regrading, predictions, institutions/batches/eligibility, payments, invitations, proctoring
 media, WebSockets, background job queues. Snapshots, question revisions and append-only events are kept
 so these can be added later.
+
+---
+
+# V2 (branch `feature/paperline-v2-complete-exam-platform`)
+
+Plan, contracts and gap analysis: `docs/V2-GAP-MATRIX.md`, `docs/V2-CONTRACTS.md`.
+Module notes: `docs/v2/*.md`. Nothing has been pushed, merged or deployed.
+
+## Baseline (re-established independently at `197da70`, 2026-12-10)
+
+| Check | Result |
+|---|---|
+| Backend `pytest` | 406 passed |
+| `makemigrations --check` | no changes |
+| `tsc -b --noEmit` | clean |
+| `vitest` | 33 passed |
+| `vite build` | succeeds |
+| Playwright | 26 passed |
+| `docker compose build app` | succeeds |
+| `npm audit --omit=dev` | 4 low |
+
+## Milestones
+
+| Priority | Milestone | Status |
+|---|---|---|
+| P0 | Email accounts, demo profile, provisioning, security headers/throttles, loopback Docker ports | done |
+| P0 | Grading-error state (no silent zeros), retry, release blocking | done |
+| P0 | Storage hygiene: staging via storage alias, orphan/expired cleanup | done |
+| P0 | Vercel + Render + Neon + R2 profile; HTTPS proxy simulation | done locally (cloud unverified) |
+| Config | Policies v2, retakes, optional/choice, pools/variants, accommodations, pause, timers, read-only revisits, templates | done |
+| Grading | Significant figures, decimal places, selection limits, threshold/group strategies, preset builder diagnostics | done |
+| Analytics | Timeline reconstruction, heartbeats, student analytics views, cohort, item analysis | done |
+| Results | Grade history, regrades with preview, granular/scheduled release, appeals | done |
+| Content | Verification states, bank bulk ops, duplicates, ZIP 1.1, validator, prompt v2 | done |
+| Learning | Notebook, bookmarks, notes, practice, history, print views | done |
+| QA | V2 Playwright suite, viewport review | in progress |
+
+## Verification record (V2)
+
+| Check | Result |
+|---|---|
+| Backend `pytest` (fresh DB) | 918 passed, 2 skipped, 0 failed |
+| Leak sweep (23 student endpoints, 3 release states) | no leaks |
+| Concurrency tests (simultaneous starts/submits, deadline race, takeover, concurrent regrade, cleanup lock) | pass (in backend suite) |
+| Load test (production image, 2 sync workers) | 10/25/50 students: 0 failed journeys, 0 errors (`docs/v2/load/README.md`) |
+| Proxy simulation (Caddy HTTPS → app) | 29/29 (`docs/v2/platform.md`) |
+| `pip-audit` | no known vulnerabilities |
+| `npm audit` | vitest (dev-only) moderate; katex low-risk — triaged in `docs/v2/security-audit.md` |

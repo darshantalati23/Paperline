@@ -14,11 +14,15 @@ export const E2E_ENV: Record<string, string> = {
   DJANGO_CSRF_TRUSTED_ORIGINS: E2E_BASE_URL,
   PAPERLINE_MEDIA_ROOT: path.join(backendDir, 'media-e2e'),
   PYTHONIOENCODING: 'utf-8',
+  // runserver starts a thread per request; with persistent connections each thread would keep its own
+  // PostgreSQL connection open and a long run exhausts max_connections ("too many clients").
+  DB_CONN_MAX_AGE: '0',
 };
 
-/** Demonstration accounts created by `manage.py seed_demo`. */
-export const ADMIN = { username: 'setter', password: 'paperline-admin' };
+/** Demonstration accounts created by `manage.py seed_demo --profile local-demo` (password 1234). */
+export const ADMIN = { email: 'admin@paperline.com', password: '1234', name: 'Demo Administrator' };
 export const STUDENTS = [
-  { username: 'asha', password: 'paperline-student', name: 'Asha Verma (demo)' },
-  { username: 'rohan', password: 'paperline-student', name: 'Rohan Iyer (demo)' },
+  { email: 'a@paperline.com', password: '1234', name: 'Student A' },
+  { email: 'b@paperline.com', password: '1234', name: 'Student B' },
+  { email: 'c@paperline.com', password: '1234', name: 'Student C' },
 ];

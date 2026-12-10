@@ -4,18 +4,20 @@ import { ErrorNotice, Loading } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/api';
 import { pluralize } from '@/lib/format';
 import { useResource } from '@/lib/useResource';
-import { examApi, importApi } from '../client';
-import type { CommitResult, ImportJob } from '../types';
-import { buildPayload, emptyDraft, presetsNeedingResolution, summarise, unresolved, type Draft } from './commitModel';
+import { examApi } from '../client';
+import type { ImportJob } from '../types';
+import { buildPayload, emptyDraft, neededPresets, summarise, unresolved, type Draft } from './commitModel';
 import { DuplicatesPanel, PresetConflictsPanel } from './ConflictPanels';
+import { commitJob, type CommitResultV2 } from './importsV2';
 import { MergeWorkspace } from './MergeWorkspace';
+import { SelectionPanel } from './SelectionPanel';
 
 /** Decisions, final summary and the Commit button for a valid job. */
 export function CommitWorkspace({ job }: { job: ImportJob }) {
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(job.tree?.exam?.title ?? ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<CommitResult | null>(null);
+  const [result, setResult] = useState<CommitResultV2 | null>(null);
 
   const merge = draft.mode === 'merge';
   const drafts = useResource(() => examApi.drafts(), [], { enabled: merge });
@@ -31,7 +33,7 @@ export function CommitWorkspace({ job }: { job: ImportJob }) {
     setBusy(true);
     setError(null);
     try {
-      setResult(await importApi.commit(job.id, buildPayload(draft, job)));
+      setResult(await commitJob(job.id, buildPayload(draft, job)));
       // The page is deliberately not reloaded: the job is now 'committed' and this result panel must stay.
     } catch (err) {
       if (err instanceof ApiError && err.code === 'unresolved_conflicts') {
@@ -54,6 +56,7 @@ export function CommitWorkspace({ job }: { job: ImportJob }) {
           <ul className="ops-counts mt-2">
             {Object.entries(result.counts).filter(([, n]) => n > 0).map(([k, n]) => <li key={k}>{k.replace(/_/g, ' ')}: <strong>{n}</strong></li>)}
           </ul>
+          {result.selection && result.selection.mode !== 'all' && <p className="mt-2 text-sm">Selective import: {pluralize(result.selection.questions, 'question')} chosen from the archive. Imported questions are <strong>unverified</strong>; check them in the question bank.</p>}
           {result.paper.warning_count > 0 || result.paper.error_count > 0 ? (
             <p className="mt-2 text-sm">The paper currently has {pluralize(result.paper.error_count, 'error')} and {pluralize(result.paper.warning_count, 'warning')}; review them in the builder.</p>
           ) : null}
@@ -93,6 +96,8 @@ export function CommitWorkspace({ job }: { job: ImportJob }) {
         )}
       </section>
 
+      <SelectionPanel job={job} draft={draft} onChange={(excluded) => set({ excluded })} onTrust={(trustVerification) => set({ trustVerification })} />
+
       {merge && draft.targetId && (
         <section className="ops-block" aria-labelledby="ws-title">
           <h2 id="ws-title" className="text-lg">Merge workspace</h2>
@@ -108,8 +113,8 @@ export function CommitWorkspace({ job }: { job: ImportJob }) {
         </section>
       )}
 
-      <DuplicatesPanel duplicates={conflicts.duplicates} draft={draft} onChange={(id, c) => setDraft((d) => ({ ...d, duplicates: { ...d.duplicates, [id]: c } }))} />
-      <PresetConflictsPanel presets={presetsNeedingResolution(job)} draft={draft} onChange={(ref, c) => setDraft((d) => ({ ...d, presets: { ...d.presets, [ref]: c } }))} />
+      <DuplicatesPanel duplicates={conflicts.duplicates.filter((d) => !draft.excluded[d.question_id])} draft={draft} onChange={(id, c) => setDraft((d) => ({ ...d, duplicates: { ...d.duplicates, [id]: c } }))} />
+      <PresetConflictsPanel presets={neededPresets(draft, job)} draft={draft} onChange={(ref, c) => setDraft((d) => ({ ...d, presets: { ...d.presets, [ref]: c } }))} />
 
       <section className="ops-block" aria-labelledby="sum-title">
         <h2 id="sum-title" className="text-lg">Summary</h2>

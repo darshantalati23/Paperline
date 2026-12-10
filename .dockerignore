@@ -3,6 +3,7 @@
 **/__pycache__
 **/.pytest_cache
 frontend/dist
+frontend/dist-vercel
 frontend/test-results
 frontend/playwright-report
 backend/media

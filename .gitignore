@@ -34,3 +34,5 @@ Thumbs.db
 backend/runserver.log
 frontend/vite.log
 backend/media-e2e/
+frontend/dist-vercel/
+deploy/proxy-sim/caddy-root.crt

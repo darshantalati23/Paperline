@@ -4,11 +4,11 @@ import { ServerClock } from '../logic/serverClock';
 import type { ClockResponse } from '../types';
 
 /**
- * Owns the ServerClock and keeps it fresh: resync every 30 s and whenever the
+ * Owns the ServerClock and keeps it fresh: resync every 15 s (faster while paused, to notice the resume) and whenever the
  * page regains connectivity or visibility (a sleeping laptop or throttled
  * background tab can drift the monotonic timer relative to real time).
  */
-export function useServerClock(api: ConsoleApi, active: boolean, onResponse: (r: ClockResponse) => void) {
+export function useServerClock(api: ConsoleApi, active: boolean, onResponse: (r: ClockResponse) => void, intervalMs = 15_000) {
   const clock = useMemo(() => new ServerClock(), []);
   const handler = useRef(onResponse);
   useEffect(() => {
@@ -29,7 +29,7 @@ export function useServerClock(api: ConsoleApi, active: boolean, onResponse: (r:
 
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => void sync(), 30_000);
+    const id = window.setInterval(() => void sync(), intervalMs);
     const onVisible = () => {
       if (document.visibilityState === 'visible') void sync();
     };
@@ -41,7 +41,7 @@ export function useServerClock(api: ConsoleApi, active: boolean, onResponse: (r:
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onOnline);
     };
-  }, [active, sync]);
+  }, [active, sync, intervalMs]);
 
   return { clock, sync };
 }

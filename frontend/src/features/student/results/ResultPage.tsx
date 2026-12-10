@@ -1,14 +1,19 @@
-import { Link, useParams } from 'react-router';
+import { Link, Navigate, useParams } from 'react-router';
 import { ErrorNotice, Loading } from '@/components/ui';
 import { formatDateTime } from '@/lib/format';
-import { studentApi } from '../api';
+import { studentApi, type AttemptResult } from '../api';
 import { useLoad } from '../hooks';
 import { submitReason } from '../labels';
-import { SectionScoreChart, TimeAllocationChart } from './Charts';
-import { CohortSection, ScoreSummary, SectionTable, TopicTable } from './ResultSections';
+import { PendingReviewNotice } from './common';
+import { TABS, isTab, tabAvailability, type TabId } from './derive';
+import { CompareTab } from './tabs/CompareTab';
+import { OverviewTab } from './tabs/OverviewTab';
+import { SectionsTab } from './tabs/SectionsTab';
+import { TimeTab } from './tabs/TimeTab';
+import { SolutionsView } from '../review/SolutionsView';
 
 /** Shown when scores are not released yet: reassure and keep the receipt code at hand. */
-function PendingResult({ attemptId }: { attemptId: string }) {
+function NotReleasedResult({ attemptId }: { attemptId: string }) {
   const { data: receipt } = useLoad((s) => studentApi.receipt(attemptId, s), [attemptId]);
   return (
     <div className="stu-doc">
@@ -29,13 +34,30 @@ function PendingResult({ attemptId }: { attemptId: string }) {
   );
 }
 
-export function ResultPage() {
-  const { attemptId = '' } = useParams();
-  const { data: result, loading, message, apiError, reload } = useLoad((s) => studentApi.result(attemptId, s), [attemptId]);
+function PendingReviewResult({ attemptId, title, message }: { attemptId: string; title: string; message?: string }) {
+  return (
+    <div className="stu-doc">
+      <p className="mb-2 text-sm"><Link to="/results">All results</Link></p>
+      <h1>{title}</h1>
+      <div className="mt-3"><PendingReviewNotice message={message} /></div>
+      <p className="mt-4 text-sm"><Link to={`/attempt/${attemptId}/receipt`}>View receipt</Link></p>
+    </div>
+  );
+}
 
-  if (loading && !result) return <Loading label="Loading result…" />;
-  if (apiError?.code === 'results_not_released') return <PendingResult attemptId={attemptId} />;
-  if (!result) {
+export function ResultPage() {
+  const { attemptId = '', tab } = useParams();
+  const { data, loading, message, apiError, reload } = useLoad((s) => studentApi.result(attemptId, s), [attemptId]);
+
+  if (tab !== undefined && !isTab(tab)) return <Navigate to={`/results/${attemptId}`} replace />;
+  const active: TabId = isTab(tab) ? tab : 'overview';
+
+  if (loading && !data) return <Loading label="Loading result…" />;
+  if (apiError?.code === 'results_not_released') return <NotReleasedResult attemptId={attemptId} />;
+  if (data && data.result_state === 'pending_review') {
+    return <PendingReviewResult attemptId={attemptId} title={data.attempt.exam_title} message={data.message} />;
+  }
+  if (!data) {
     const notSubmitted = apiError?.code === 'not_submitted';
     return (
       <div className="stu-doc">
@@ -51,48 +73,58 @@ export function ResultPage() {
     );
   }
 
+  const result = data as AttemptResult;
   const a = result.attempt;
+  const availability = tabAvailability(result.visible);
   return (
     <div className="stu-result">
-      <p className="mb-2 text-sm"><Link to="/results">All results</Link></p>
+      <p className="mb-2 text-sm stu-noprint"><Link to="/results">All results</Link> · <Link to="/history">Performance history</Link></p>
       <header className="stu-result-head">
         <div className="min-w-0">
           <h1>{a.exam_title}</h1>
           <p className="mt-1 text-sm text-soft tabular">
-            Submitted {formatDateTime(a.submitted_at)} · {submitReason(a.submit_reason)}
+            {a.number != null && <>Attempt {a.number} · </>}Submitted {formatDateTime(a.submitted_at)} · {submitReason(a.submit_reason)}
+            {result.grade_revision && result.grade_revision.number > 1 && <> · Grade revision {result.grade_revision.number}</>}
           </p>
+          <p className="stu-print-only text-sm">Printed {formatDateTime(new Date().toISOString())}. Marks are exact; viewing time is not solving time.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 stu-noprint">
+          <button type="button" className="btn" onClick={() => window.print()}>Print report</button>
           <Link className="btn" to={`/attempt/${a.id}/receipt`}>Receipt</Link>
-          <ReviewLink attemptId={a.id} />
         </div>
       </header>
 
-      <ScoreSummary result={result} />
-      <CohortSection result={result} />
-      <SectionTable result={result} />
+      <nav className="stu-tabs stu-noprint" aria-label="Result sections">
+        <ul>
+          {TABS.map((t) => (
+            <li key={t.id}>
+              <Link
+                to={t.id === 'overview' ? `/results/${a.id}` : `/results/${a.id}/${t.id}`}
+                aria-current={active === t.id ? 'page' : undefined}
+                className="stu-tab"
+              >
+                {t.label}
+                {!availability[t.id].available && <span className="stu-tab-note"> (not released)</span>}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
 
-      <section aria-labelledby="h-charts" className="stu-block">
-        <h2 id="h-charts">Charts</h2>
-        <div className="stu-charts">
-          <SectionScoreChart result={result} />
-          <TimeAllocationChart result={result} />
-        </div>
-      </section>
-
-      <TopicTable result={result} />
+      <div className="stu-tab-body">
+        <h2 className="stu-print-only stu-print-tab">{TABS.find((t) => t.id === active)?.label}</h2>
+        {!availability[active].available && (
+          <div className="notice notice-info mb-3" role="status">
+            <p className="font-medium">{availability[active].reason}</p>
+            <p className="mt-1">The administrators release each part separately.</p>
+          </div>
+        )}
+        {active === 'overview' && <OverviewTab attemptId={a.id} result={result} />}
+        {active === 'time' && availability.time.available && <TimeTab attemptId={a.id} result={result} />}
+        {active === 'sections' && availability.sections.available && <SectionsTab attemptId={a.id} />}
+        {active === 'compare' && availability.compare.available && <CompareTab attemptId={a.id} result={result} />}
+        {active === 'solutions' && availability.solutions.available && <SolutionsView attemptId={a.id} />}
+      </div>
     </div>
-  );
-}
-
-/** The review is only offered once solutions are released (the API answers 403 otherwise). */
-function ReviewLink({ attemptId }: { attemptId: string }) {
-  const { data } = useLoad((s) => studentApi.results(s), []);
-  const row = data?.results.find((r) => r.attempt_id === attemptId);
-  if (!row) return null;
-  return row.solutions_released ? (
-    <Link className="btn btn-primary" to={`/results/${attemptId}/review`}>Review questions and solutions</Link>
-  ) : (
-    <span className="text-sm text-mute self-center">Solutions have not been released yet.</span>
   );
 }

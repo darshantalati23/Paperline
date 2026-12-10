@@ -1,5 +1,5 @@
 """
-Export an examination draft as a Paperline ZIP (format v1.0, see docs/ZIP-FORMAT.md).
+Export an examination draft as a Paperline ZIP (format v1.1, see docs/ZIP-FORMAT.md).
 
 The output is exactly what ``validate.py`` accepts, so ``export -> import
 (new_exam) -> export`` yields equivalent content:
@@ -10,7 +10,11 @@ The output is exactly what ``validate.py`` accepts, so ``export -> import
 * only presets that are not built in are written to ``presets.json`` (built-in
   presets exist in every Paperline installation);
 * folder names carry a number and a slug for humans - the ``order`` fields are
-  authoritative.
+  authoritative;
+* format 1.1 carries everything the builder knows: exam policies, node policies
+  (``policies`` in section/subsection.json), ``variant_key`` and ``pin_position``
+  of placements, verification state / source / note of questions, presets,
+  passage groups, images and instructions.
 
 Any exam may be exported, whatever its status: the draft tables always hold
 the current authoring state.
@@ -30,7 +34,7 @@ from apps.questions.models import Asset, PassageGroup, Question
 
 from .archive import build_zip
 from .mdrefs import map_strings
-from .schemas import FORMAT_NAME, FORMAT_VERSION
+from .schemas import FORMAT_NAME, FORMAT_VERSION, NODE_POLICY_KEYS
 
 _EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 
@@ -191,8 +195,7 @@ def export_files(exam: Exam) -> dict[str, bytes | str]:
         section_doc = {"id": s_id, "title": section.title, "order": s_index}
         if section.duration_seconds:
             section_doc["duration_minutes"] = _minutes(section.duration_seconds)
-        if section.settings:
-            section_doc["settings"] = section.settings
+        section_doc.update(_node_policy_docs(section.settings))
         files[f"{s_dir}/section.json"] = dumps(section_doc)
         _node_instructions(files, s_dir, section)
         _entries(files, s_dir, by_node.get(section.id, []), ids, cache, presets)
@@ -201,8 +204,7 @@ def export_files(exam: Exam) -> dict[str, bytes | str]:
             u_id = ids["subsection"].take(sub.external_id or f"S{s_index}.{u_index}")
             u_dir = f"{s_dir}/{u_index:02d}-{slugify(sub.title, 'subsection')}"
             sub_doc = {"id": u_id, "title": sub.title, "order": u_index}
-            if sub.settings:
-                sub_doc["settings"] = sub.settings
+            sub_doc.update(_node_policy_docs(sub.settings))
             files[f"{u_dir}/subsection.json"] = dumps(sub_doc)
             _node_instructions(files, u_dir, sub)
             _entries(files, u_dir, by_node.get(sub.id, []), ids, cache, presets)
@@ -210,6 +212,21 @@ def export_files(exam: Exam) -> dict[str, bytes | str]:
     if presets:
         files["presets.json"] = dumps({"presets": [presets[ref] for ref in sorted(presets)]})
     return files
+
+
+def _node_policy_docs(settings: dict | None) -> dict:
+    """Split ``SectionNode.settings`` into 1.1 ``policies`` plus any leftover legacy boolean switches."""
+    raw = dict(settings or {})
+    policies = {k: v for k, v in raw.items() if k in NODE_POLICY_KEYS and v is not None}
+    if "questions" in raw and raw["questions"] is not None and "shuffle" not in policies:
+        policies["shuffle"] = raw["questions"]  # V1 spelling
+    legacy = {k: v for k, v in raw.items() if k not in NODE_POLICY_KEYS and k != "questions" and isinstance(v, bool)}
+    doc: dict = {}
+    if policies:
+        doc["policies"] = policies
+    if legacy:
+        doc["settings"] = legacy
+    return doc
 
 
 def _node_instructions(files: dict, directory: str, node: SectionNode) -> None:
@@ -284,6 +301,15 @@ def _question(files, parent_dir, position, item: ExamItem, ids, cache, presets) 
         doc["shuffle_options"] = False
     if item.pin_position:
         doc["pin_position"] = True
+    variant_key = getattr(item, "variant_key", "") or ""  # ExamItem.variant_key is added by the exam engine
+    if variant_key:
+        doc["variant_key"] = variant_key
+    doc["source"] = q.source
+    if q.source == "ai_import":
+        doc["generated_by"] = "ai"
+    doc["verification_status"] = q.verification_status
+    if (q.verification_note or "").strip():
+        doc["verification_note"] = q.verification_note.strip()[:2000]
 
     files[f"{q_dir}/question.md"] = packer.text(q.content_md).strip("\n") + "\n"
     if (q.solution_md or "").strip():

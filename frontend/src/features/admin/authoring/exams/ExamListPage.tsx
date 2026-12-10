@@ -11,6 +11,7 @@ import { examApi } from '../client';
 import { scheduleBrief } from '../timing';
 import type { Exam } from '../types';
 import { NewExamDialog } from './NewExamDialog';
+import { SaveTemplateDialog } from './SaveTemplateDialog';
 
 /** Columns hidden on phones so title, status and actions fit without sideways scrolling. */
 const SECONDARY = 'hidden md:table-cell';
@@ -23,6 +24,8 @@ export default function ExamListPage() {
   const [creating, setCreating] = useState(false);
   const [toDelete, setToDelete] = useState<Exam | null>(null);
   const [busy, setBusy] = useState(false);
+  const [toTemplate, setToTemplate] = useState<Exam | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const duplicate = async (e: Exam) => {
@@ -57,6 +60,7 @@ export default function ExamListPage() {
         actions={<button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>New examination</button>}
       />
       {actionError && <div className="mb-3"><ErrorNotice message={actionError} /></div>}
+      {info && <p className="notice notice-success mb-3" role="status">{info}</p>}
       {loading && !data ? <Loading /> : error ? <ErrorNotice message={error} onRetry={reload} /> : data && data.length === 0 ? (
         <EmptyState
           title="No examinations yet"
@@ -95,6 +99,7 @@ export default function ExamListPage() {
                     <div className="flex flex-col items-stretch gap-1 md:flex-row md:justify-end">
                       <Link className="btn btn-sm no-underline" to={`/admin/exams/${e.id}/build`} aria-label={`Open ${e.title}`}>Open</Link>
                       <button type="button" className="btn btn-sm" onClick={() => void duplicate(e)} aria-label={`Duplicate ${e.title}`}>Duplicate</button>
+                      <button type="button" className="btn btn-sm" onClick={() => setToTemplate(e)} aria-label={`Save ${e.title} as a template`}>Template</button>
                       {e.status === 'draft' && !e.counts.attempts && (
                         <button type="button" className="btn btn-sm btn-danger" onClick={() => setToDelete(e)} aria-label={`Delete ${e.title}`}>Delete</button>
                       )}
@@ -106,6 +111,13 @@ export default function ExamListPage() {
           </table>
         </div>
       )}
+      <SaveTemplateDialog
+        open={toTemplate != null}
+        examId={toTemplate?.id ?? ''}
+        defaultName={toTemplate?.title ?? ''}
+        onClose={() => setToTemplate(null)}
+        onSaved={(n) => setInfo(`Template “${n}” saved. Choose it when creating a new examination.`)}
+      />
       <NewExamDialog open={creating} onClose={() => setCreating(false)} onCreated={(e) => navigate(`/admin/exams/${e.id}/build`)} />
       <ConfirmDialog open={toDelete != null} title="Delete this draft?" confirmLabel="Delete draft" danger busy={busy} onClose={() => setToDelete(null)} onConfirm={() => void remove()}>
         <p><strong>{toDelete?.title}</strong> and its section structure will be deleted. Its questions stay in the question bank. This cannot be undone.</p>

@@ -88,3 +88,75 @@ def display_score(value: Fraction | Decimal | str | int) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return "0" if text in {"-0", ""} else text
+
+
+# ---------------------------------------------------------------------------
+# Significant figures and decimal places (exact, used by numeric answer rules)
+# ---------------------------------------------------------------------------
+
+
+def _floor_log10(value: Fraction) -> int:
+    """floor(log10(value)) for a positive Fraction, computed exactly."""
+    if value <= 0:
+        raise ValueError("Expected a positive number.")
+    exponent = len(str(value.numerator)) - len(str(value.denominator))
+    # The digit-count estimate is off by at most one; correct it exactly.
+    if Fraction(10) ** exponent > value:
+        exponent -= 1
+    elif Fraction(10) ** (exponent + 1) <= value:
+        exponent += 1
+    return exponent
+
+
+def _round_to_quantum(value: Fraction, quantum: Fraction, mode: str) -> Fraction:
+    """Round ``value`` to a multiple of ``quantum``: ``half_up`` is half away from
+    zero (so -2.5 -> -3), ``truncate`` is toward zero."""
+    magnitude = abs(value) / quantum
+    whole = magnitude.numerator // magnitude.denominator
+    if mode == "half_up":
+        if magnitude - whole >= Fraction(1, 2):
+            whole += 1
+    elif mode != "truncate":
+        raise ValueError(f"Unknown rounding mode {mode!r}.")
+    return (whole * quantum) * (1 if value >= 0 else -1)
+
+
+def round_significant(value: Fraction, figures: int, mode: str = "half_up") -> Fraction:
+    """Round to ``figures`` significant figures (half away from zero by default)."""
+    if figures < 1:
+        raise ValueError("figures must be at least 1.")
+    if value == 0:
+        return Fraction(0)
+    exponent = _floor_log10(abs(value))
+    return _round_to_quantum(value, Fraction(10) ** (exponent - figures + 1), mode)
+
+
+def round_places(value: Fraction, places: int, mode: str = "half_up") -> Fraction:
+    """Round to ``places`` digits after the decimal point."""
+    if places < 0:
+        raise ValueError("places cannot be negative.")
+    return _round_to_quantum(value, Fraction(1, 10**places), mode)
+
+
+def count_significant_figures(text: str) -> int:
+    """Significant figures of a *typed* number such as ``"0.004050"`` (4).
+
+    Conventions: the sign is ignored; leading zeros never count; zeros after a
+    decimal point always count; trailing zeros of a number written without a
+    decimal point are ambiguous and do NOT count (``"1200"`` has 2, ``"1200."`` has 4);
+    zero itself has 1 (``"0"``) or one per written decimal (``"0.00"`` has 2).
+    """
+    body = text.strip().lstrip("+-")
+    integer, point, fraction = body.partition(".")
+    digits = (integer + fraction).lstrip("0")
+    if not digits:  # the value is zero
+        return max(1, len(fraction)) if point else 1
+    if not point:
+        digits = digits.rstrip("0") or "0"
+    return len(digits)
+
+
+def count_decimal_places(text: str) -> int:
+    """Digits written after the decimal point (``"3.10"`` -> 2, ``"3"`` and ``"3."`` -> 0)."""
+    _, _, fraction = text.strip().partition(".")
+    return len(fraction)

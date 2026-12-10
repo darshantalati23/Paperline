@@ -17,8 +17,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 WORKDIR /app/backend
 
-COPY backend/requirements.txt ./
-RUN pip install -r requirements.txt
+# requirements-s3.txt includes requirements.txt and adds django-storages[s3],
+# so a private S3/R2 bucket works on hosted deployments without rebuilding.
+COPY backend/requirements.txt backend/requirements-s3.txt ./
+RUN pip install -r requirements-s3.txt
 
 COPY backend/ ./
 COPY docs/ /app/docs/
