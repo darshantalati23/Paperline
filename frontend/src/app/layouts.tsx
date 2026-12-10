@@ -1,0 +1,89 @@
+import { NavLink, Outlet, useNavigate } from 'react-router';
+import { Wordmark } from '@/components/ui';
+import { useAuth } from '@/features/auth/AuthContext';
+
+/**
+ * Application shells. The live examination console deliberately uses none
+ * of these: during an attempt normal navigation is hidden.
+ */
+
+function UserMenu() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  if (!user) return null;
+  return (
+    <div className="ml-auto flex items-center gap-3 text-sm">
+      <span className="hidden sm:inline text-soft" title={user.username}>
+        {user.display_name}
+        {user.role === 'admin' && <span className="text-mute"> · administrator</span>}
+      </span>
+      <button
+        type="button"
+        className="btn btn-sm"
+        onClick={async () => {
+          await logout();
+          navigate('/login', { replace: true });
+        }}
+      >
+        Sign out
+      </button>
+    </div>
+  );
+}
+
+/** Student workspace: compact top navigation, centred content column. */
+export function StudentLayout() {
+  return (
+    <div className="min-h-screen">
+      <nav className="app-nav" aria-label="Main">
+        <NavLink to="/exams" className="text-forest no-underline">
+          <Wordmark />
+        </NavLink>
+        <NavLink to="/exams" className="nav-link" end={false}>
+          Examinations
+        </NavLink>
+        <NavLink to="/results" className="nav-link">
+          Results
+        </NavLink>
+        <UserMenu />
+      </nav>
+      <main className="app-main">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+/** Admin studio: same restrained bar with authoring destinations. */
+export function AdminLayout() {
+  return (
+    <div className="min-h-screen flex flex-col">
+      <nav className="app-nav overflow-x-auto" aria-label="Administration">
+        <NavLink to="/admin" className="text-forest no-underline shrink-0" end>
+          <Wordmark />
+        </NavLink>
+        <NavLink to="/admin" className="nav-link shrink-0" end>
+          Examinations
+        </NavLink>
+        <NavLink to="/admin/questions" className="nav-link shrink-0">
+          Question bank
+        </NavLink>
+        <NavLink to="/admin/presets" className="nav-link shrink-0">
+          Grading presets
+        </NavLink>
+        <NavLink to="/admin/imports" className="nav-link shrink-0">
+          Imports
+        </NavLink>
+        <UserMenu />
+      </nav>
+      <div className="flex-1 min-h-0">
+        <Outlet />
+      </div>
+    </div>
+  );
+}
+
+/** Centred content wrapper for admin pages that are not full-width workspaces. */
+export function AdminPage({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
+  return <main className={wide ? 'px-4 py-5 sm:px-6' : 'app-main'}>{children}</main>;
+}

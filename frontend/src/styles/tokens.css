@@ -1,0 +1,78 @@
+/*
+ * Paperline design tokens.
+ *
+ * Two visual registers share one token file:
+ *   1. The application (student workspace + admin authoring studio):
+ *      paper background, forest-green accent, ink text, thin borders,
+ *      IBM Plex Sans, 4–6 px radii, almost no shadow.
+ *   2. The live CBT examination console: institutional blue header,
+ *      white question surface, light-grey panels, Arial content, and the
+ *      conventional question-state colours.
+ *
+ * Tokens are declared inside Tailwind's @theme so each one is both a CSS
+ * custom property (var(--color-forest)) and a utility (bg-forest, text-ink).
+ */
+
+@theme {
+  /* --- Application palette -------------------------------------------- */
+  --color-forest: #24483f;          /* primary actions, focus, selected state */
+  --color-forest-strong: #1a362f;   /* hover / pressed */
+  --color-forest-tint: #e4ece8;     /* selected rows, subtle highlights */
+  --color-paper: #f5f4ef;           /* page background */
+  --color-sheet: #fbfaf7;           /* raised surfaces (forms, tables) */
+  --color-white: #ffffff;
+  --color-ink: #252a28;             /* body text */
+  --color-ink-soft: #4b524f;        /* secondary text */
+  --color-ink-mute: #6c736f;        /* captions, placeholders (≥ 4.5:1 on paper) */
+  --color-line: #d8dcd5;            /* borders, rules */
+  --color-line-strong: #b9bfb7;
+  --color-wash: #ecebe4;            /* inset areas, table headers */
+
+  --color-danger: #a3322b;
+  --color-danger-tint: #f6e6e3;
+  --color-warning: #8a5a00;
+  --color-warning-tint: #f7eed9;
+  --color-success: #2f6b3f;
+  --color-success-tint: #e3efe5;
+  --color-info: #274866;
+  --color-info-tint: #e4ebf2;
+
+  /* --- CBT console palette -------------------------------------------- */
+  --color-cbt-blue: #274866;        /* header and primary console actions */
+  --color-cbt-blue-strong: #1b3550;
+  --color-cbt-panel: #eef0f2;       /* side panel / nav bars */
+  --color-cbt-panel-line: #cdd3d9;
+  --color-cbt-question: #ffffff;
+  --color-state-notvisited: #e9ecef; /* white/grey */
+  --color-state-notanswered: #c4372c; /* red */
+  --color-state-answered: #2e7d32;   /* green */
+  --color-state-marked: #6b3fa0;     /* purple */
+
+  /* --- Typography ----------------------------------------------------- */
+  --font-sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-exam: Arial, "Liberation Sans", Helvetica, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+
+  /* --- Shape ------------------------------------------------------------ */
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+
+  --shadow-overlay: 0 8px 24px rgb(37 42 40 / 0.16);  /* dialogs and popovers only */
+}
+
+:root {
+  --header-h: 52px;          /* console header */
+  --section-bar-h: 40px;     /* console section/subsection bar */
+  --console-footer-h: 56px;  /* console bottom controls */
+  --palette-w: 300px;        /* console side panel (280–320 px) */
+  --app-nav-h: 48px;         /* application top navigation */
+  --focus-ring: 0 0 0 2px var(--color-white), 0 0 0 4px var(--color-forest);
+}
