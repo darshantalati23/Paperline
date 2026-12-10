@@ -307,7 +307,8 @@ def create_practice(user, *, entry_ids: list | None = None, topics: list | None 
     if not chosen:
         raise ApiError("nothing_to_practise", "There are no released questions matching that selection yet.", 400)
     items = [{"entry_id": e.id, "attempt_id": str(e.attempt_id), "question_key": e.question_key} for e in chosen]
-    title = f"Practice · {timezone.localdate():%d %b %Y} · {len(items)} questions"
+    count_label = f"{len(items)} question" + ("" if len(items) == 1 else "s")
+    title = f"Practice · {timezone.localdate():%d %b %Y} · {count_label}"
     return PracticeSession.objects.create(user=user, title=title, source=source, items=items)
 
 
