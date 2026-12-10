@@ -1,0 +1,9 @@
+# Runtime dependencies (pinned to compatible ranges)
+Django>=5.2,<5.3
+djangorestframework>=3.16,<4
+psycopg[binary]>=3.2,<4
+pydantic>=2.9,<3
+Pillow>=11
+whitenoise>=6.8,<7
+gunicorn>=23
+dj-database-url>=2.3

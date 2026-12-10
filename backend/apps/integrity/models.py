@@ -1,0 +1,63 @@
+"""
+Append-only attempt telemetry.
+
+Events capture enough timing to support later analytics (question entry/exit,
+response and review changes, section transitions, visibility changes,
+submission and expiry) without recording keystrokes, screen contents or
+other unnecessary personal data.
+
+Browser telemetry is *not* tamper-proof: a determined student can suppress
+or fake these events. Paperline treats them as a deterrent and an audit aid,
+never as proof of misconduct. See docs/INTEGRITY.md.
+"""
+
+from __future__ import annotations
+
+from django.db import models
+
+from apps.common.models import AppendOnlyModel
+
+
+class EventKind(models.TextChoices):
+    ATTEMPT_STARTED = "attempt_started"
+    ATTEMPT_RESUMED = "attempt_resumed"
+    SESSION_TAKEOVER = "session_takeover"
+    QUESTION_ENTER = "question_enter"
+    QUESTION_EXIT = "question_exit"
+    RESPONSE_CHANGED = "response_changed"
+    RESPONSE_CLEARED = "response_cleared"
+    REVIEW_CHANGED = "review_changed"
+    ANSWER_LOCKED = "answer_locked"
+    SECTION_ENTER = "section_enter"
+    SECTION_FINISHED = "section_finished"
+    VISIBILITY_HIDDEN = "visibility_hidden"  # one event per continuous hidden period
+    INTEGRITY_LIMIT = "integrity_limit"
+    SUBMITTED = "submitted"
+    EXPIRED = "expired"
+    FORCE_SUBMITTED = "force_submitted"
+    CLIENT_OFFLINE = "client_offline"
+    CLIENT_ONLINE = "client_online"
+
+
+class AttemptEvent(AppendOnlyModel):
+    attempt = models.ForeignKey("attempts.Attempt", on_delete=models.CASCADE, related_name="events")
+    kind = models.CharField(max_length=32, choices=EventKind.choices)
+    question_key = models.CharField(max_length=64, blank=True)
+    section_id = models.CharField(max_length=64, blank=True)
+    payload = models.JSONField(default=dict, blank=True)
+    client_ts = models.DateTimeField(null=True, blank=True)
+    server_ts = models.DateTimeField(auto_now_add=True)
+    # Client-generated id used to de-duplicate retried batches and repeated
+    # visibility reports for the same hidden period.
+    client_event_id = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        ordering = ["server_ts", "id"]
+        indexes = [models.Index(fields=["attempt", "kind"])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["attempt", "client_event_id"],
+                condition=~models.Q(client_event_id=""),
+                name="uniq_client_event_per_attempt",
+            )
+        ]
