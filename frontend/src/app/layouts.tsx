@@ -13,7 +13,7 @@ function UserMenu() {
   if (!user) return null;
   return (
     <div className="ml-auto flex shrink-0 items-center gap-3 text-sm">
-      <span className="hidden md:inline text-soft" title={user.username}>
+      <span className="hidden lg:inline text-soft" title={user.username}>
         {user.display_name}
         {user.role === 'admin' && <span className="text-mute"> · administrator</span>}
       </span>
@@ -56,6 +56,16 @@ export function StudentLayout() {
   );
 }
 
+/** Shorter link text on phones so all four destinations fit without hidden scrolling (the full name stays the accessible name). */
+function NavText({ long, short }: { long: string; short: string }) {
+  return (
+    <>
+      <span className="max-[479px]:hidden">{long}</span>
+      <span className="hidden max-[479px]:inline" aria-hidden="true">{short}</span>
+    </>
+  );
+}
+
 /** Admin studio: same restrained bar with authoring destinations. */
 export function AdminLayout() {
   return (
@@ -67,14 +77,14 @@ export function AdminLayout() {
         {/* Links scroll horizontally inside the bar on narrow screens, so the
             page itself never overflows and Sign out stays reachable. */}
         <div className="app-nav-links">
-          <NavLink to="/admin" className="nav-link" end>
-            Examinations
+          <NavLink to="/admin" className="nav-link" end aria-label="Examinations">
+            <NavText long="Examinations" short="Exams" />
           </NavLink>
-          <NavLink to="/admin/questions" className="nav-link">
-            Question bank
+          <NavLink to="/admin/questions" className="nav-link" aria-label="Question bank">
+            <NavText long="Question bank" short="Questions" />
           </NavLink>
-          <NavLink to="/admin/presets" className="nav-link">
-            Grading presets
+          <NavLink to="/admin/presets" className="nav-link" aria-label="Grading presets">
+            <NavText long="Grading presets" short="Presets" />
           </NavLink>
           <NavLink to="/admin/imports" className="nav-link">
             Imports

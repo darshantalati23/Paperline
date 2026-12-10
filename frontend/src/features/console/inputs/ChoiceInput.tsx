@@ -35,9 +35,10 @@ export function ChoiceInput({ question, payload, disabled, onChange }: InputProp
                   onChange(ordered.length ? { selected: ordered } : null);
                 } else onChange({ selected: o.id });
               }}
-              aria-label={`Option ${label}`}
+              // No aria-label: the wrapping <label> gives the accessible name
+              // "B. <option text>", so screen-reader users hear the content too.
             />
-            <span className="cbt-opt-label" aria-hidden="true">{label}.</span>
+            <span className="cbt-opt-label">{label}.</span>
             <span className="cbt-opt-body"><Markdown source={o.content_md} /></span>
           </label>
         );

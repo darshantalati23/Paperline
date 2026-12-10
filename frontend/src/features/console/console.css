@@ -71,6 +71,8 @@
 .cbt-tab {
   display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border: 0; border-right: 1px solid var(--color-cbt-panel-line);
   background: transparent; color: #1a2630; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer;
+  /* Never squeeze a tab: a clipped title ("U") is unreadable; the strip scrolls instead. */
+  flex: 0 0 auto;
 }
 .cbt-tab:hover:not([aria-disabled='true']):not([aria-selected='true']) { background: #dfe5ea; }
 .cbt-tab[aria-selected='true'] { background: var(--color-cbt-blue); color: #fff; }
@@ -307,6 +309,10 @@
   .cbt-qbody, .cbt-split > section { padding: 12px; }
   .cbt-stem { font-size: 15px; }
   .cbt-tab { padding: 0 9px; font-size: 12px; }
+  /* Phones: sections and parts each get a full-width row instead of fighting for one. */
+  .cbt-sectionbar { flex-wrap: wrap; }
+  .cbt-tabs { flex: 1 1 100%; min-height: 36px; }
+  .cbt-tabs + .cbt-tabs { border-left: 0; margin-left: 0; padding-left: 0; border-top: 1px solid var(--color-cbt-panel-line); }
   .cbt-footer { display: grid; grid-template-columns: 1.15fr 0.8fr 0.75fr 1.1fr 0.9fr; gap: 4px; padding: 0 4px; }
   .cbt-fbtn { height: 44px; padding: 0 2px; font-size: 11.5px; white-space: normal; line-height: 1.1; min-width: 0 !important; margin: 0 !important; }
   .cbt-fbtn .cbt-long { display: none; }

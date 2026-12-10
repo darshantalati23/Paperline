@@ -148,3 +148,26 @@ export async function countdownSeconds(page: Page): Promise<number> {
   const parts = match.slice(1).filter(Boolean).map(Number);
   return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
 }
+
+/** Local-time value for an `<input type="datetime-local">` (browser and test run share the machine's timezone). */
+export function localDateTimeInput(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * Collects browser console errors and uncaught page errors so a spec can
+ * assert the product ran without them. Expected failures (for example the
+ * 403/404 a security test provokes on purpose) are filtered with `ignore`.
+ */
+export function collectConsoleErrors(page: Page, ignore: RegExp[] = []): string[] {
+  const errors: string[] = [];
+  const keep = (text: string) => !ignore.some((re) => re.test(text));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && keep(m.text())) errors.push(`console: ${m.text()}`);
+  });
+  page.on('pageerror', (e) => {
+    if (keep(e.message)) errors.push(`pageerror: ${e.message}`);
+  });
+  return errors;
+}

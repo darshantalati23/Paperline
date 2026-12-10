@@ -1,5 +1,6 @@
 /** Endpoint wrappers for the operations screens. */
 import { api, ApiError, request } from '@/lib/api';
+import { invalidateCatalogue } from '../authoring/catalogue';
 import type {
   AttemptEvent, AttemptResult, CommitResult, ExamBrief, ExamResults, ImportJob, MonitorData,
   Params, Preset, ReleaseState, SampleQuestion, StrategyInfo, TargetTree, ValidationResult,
@@ -12,12 +13,13 @@ export const gradingApi = {
   strategies: () => api.get<{ strategies: StrategyInfo[] }>(`${G}/strategies`).then((r) => r.strategies),
   presets: () => api.get<{ presets: Preset[] }>(`${G}/presets`).then((r) => r.presets),
   preset: (key: string) => api.get<Preset>(`${G}/presets/${encodeURIComponent(key)}`),
+  // Every mutation drops the builder's cached preset catalogue (see authoring/catalogue.ts).
   create: (body: { key: string; name: string; description: string; strategy: string; params: Params; notes: string }) =>
-    api.post<Preset>(`${G}/presets`, body),
+    api.post<Preset>(`${G}/presets`, body).finally(invalidateCatalogue),
   addVersion: (key: string, body: { strategy: string; params: Params; notes: string }) =>
-    api.post<Preset>(`${G}/presets/${encodeURIComponent(key)}/versions`, body),
+    api.post<Preset>(`${G}/presets/${encodeURIComponent(key)}/versions`, body).finally(invalidateCatalogue),
   patch: (key: string, body: { name?: string; description?: string; archived?: boolean }) =>
-    api.patch<Preset>(`${G}/presets/${encodeURIComponent(key)}`, body),
+    api.patch<Preset>(`${G}/presets/${encodeURIComponent(key)}`, body).finally(invalidateCatalogue),
   validate: (strategy: string, params: Params, sample: SampleQuestion | null, signal?: AbortSignal) =>
     request<ValidationResult>(`${G}/validate`, {
       method: 'POST',
@@ -62,7 +64,8 @@ export const importApi = {
     return api.upload<ImportJob>(`${I}/upload`, form);
   },
   discard: (id: string) => api.del<void>(`${I}/jobs/${id}`),
-  commit: (id: string, body: unknown) => api.post<CommitResult>(`${I}/jobs/${id}/commit`, body),
+  // A commit can add grading presets to the library.
+  commit: (id: string, body: unknown) => api.post<CommitResult>(`${I}/jobs/${id}/commit`, body).finally(invalidateCatalogue),
   schemas: () => api.get<{ format_version: string; schemas: Record<string, unknown> }>(`${I}/schemas`),
   spec: () => fetchText(`${I}/spec`),
   prompt: (opts: { verify: boolean; title: string; notes: string }) => {

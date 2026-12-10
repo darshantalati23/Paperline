@@ -274,6 +274,8 @@
     overflow-x: auto; scrollbar-width: none; height: 100%;
   }
   .app-nav-links::-webkit-scrollbar { display: none; }
+  /* Phones: tighter gaps so the four admin destinations and Sign out all fit (390 px). */
+  @media (max-width: 479px) { .app-nav { gap: 10px; padding: 0 8px; } .app-nav-links { gap: 12px; } }
   @media (min-width: 640px) { .app-nav { gap: 20px; padding: 0 20px; } }
   .app-nav a.nav-link {
     flex-shrink: 0;

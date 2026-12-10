@@ -16,11 +16,15 @@ export default defineConfig({
   testDir: './e2e',
   timeout: 120_000,
   expect: { timeout: 10_000 },
+  // Actions wait at most 15 s so a missing control fails fast instead of running to the test timeout.
+  // Artifacts live in their own folder: screens/ (viewport screenshots) must survive the pre-run cleanup.
+  outputDir: 'test-results/artifacts',
   fullyParallel: false,
   workers: 1,
   retries: 0,
   reporter: [['list']],
   use: {
+    actionTimeout: 15_000,
     baseURL: E2E_BASE_URL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',

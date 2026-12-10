@@ -19,6 +19,15 @@ export function loadCatalogue(): Promise<Catalogue> {
   return pending;
 }
 
+/**
+ * Forget the cached catalogue. Called whenever a preset is created, versioned
+ * or archived (presets editor), so the paper builder - which lives in the same
+ * single-page session - offers the new preset without a full page reload.
+ */
+export function invalidateCatalogue(): void {
+  cache = null;
+}
+
 export function useCatalogue(): { catalogue: Catalogue | null; error: string | null } {
   const [catalogue, setCatalogue] = useState<Catalogue | null>(cache);
   const [error, setError] = useState<string | null>(null);

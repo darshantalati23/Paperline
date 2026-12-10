@@ -37,7 +37,8 @@ export default function ExamBuilderPage() {
   const [template, setTemplate] = useState<ExamTemplate | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'danger' | 'info'; text: string } | null>(null);
-  const [segment, setSegment] = useState<Segment>('paper');
+  // A deep link (?q=, e.g. from the Summary's question list) opens straight on the question on phones.
+  const [segment, setSegment] = useState<Segment>(selected ? 'question' : 'paper');
   const [treeOpen, setTreeOpen] = useState(() => !isNarrow());
   const [addTarget, setAddTarget] = useState<string | null>(null);
   const [bankTarget, setBankTarget] = useState<string | null>(null);
