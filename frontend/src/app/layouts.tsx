@@ -46,6 +46,9 @@ export function StudentLayout() {
           <NavLink to="/results" className="nav-link">
             Results
           </NavLink>
+          <NavLink to="/learning" className="nav-link">
+            Notebook
+          </NavLink>
         </div>
         <UserMenu />
       </nav>

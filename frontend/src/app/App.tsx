@@ -6,7 +6,8 @@
  *   /exams, /exams/:examId                    student catalogue + pre-start
  *   /attempt/:attemptId                       live console (no app navigation)
  *   /attempt/:attemptId/receipt               submission receipt
- *   /results, /results/:attemptId[/review]    released results
+ *   /results, /results/:attemptId[/review|/:tab]  released results (V2 tabs)
+ *   /history, /learning[/practice[/:id]]      performance history, notebook, practice
  *   /admin/...                                authoring and operations studio
  */
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
@@ -17,6 +18,7 @@ import * as Student from '@/features/student';
 import * as Console from '@/features/console';
 import * as Authoring from '@/features/admin/authoring';
 import * as Ops from '@/features/admin/ops';
+import * as Learning from '@/features/learning';
 import { AdminLayout, StudentLayout } from './layouts';
 
 function Home() {
@@ -59,6 +61,12 @@ export function App() {
             <Route path="/results" element={<Student.ResultsListPage />} />
             <Route path="/results/:attemptId" element={<Student.ResultPage />} />
             <Route path="/results/:attemptId/review" element={<Student.ReviewPage />} />
+            {/* V2 result views: overview | time | sections | compare | solutions */}
+            <Route path="/results/:attemptId/:tab" element={<Student.ResultPage />} />
+            <Route path="/history" element={<Student.HistoryPage />} />
+            <Route path="/learning" element={<Learning.NotebookPage />} />
+            <Route path="/learning/practice" element={<Learning.PracticeListPage />} />
+            <Route path="/learning/practice/:sessionId" element={<Learning.PracticeSessionPage />} />
           </Route>
 
           {/* Live examination: full-screen console without application navigation */}
@@ -95,6 +103,8 @@ export function App() {
             <Route path="exams/:examId/summary" element={<Authoring.ExamSummaryPage />} />
             <Route path="exams/:examId/monitor" element={<Ops.MonitorPage />} />
             <Route path="exams/:examId/results" element={<Ops.ExamResultsPage />} />
+            <Route path="exams/:examId/grading" element={<Ops.ExamGradingPage />} />
+            <Route path="exams/:examId/analytics" element={<Ops.ExamAnalyticsPage />} />
             <Route path="questions" element={<Authoring.QuestionBankPage />} />
             <Route path="questions/new" element={<Authoring.QuestionEditPage />} />
             <Route path="questions/:questionId" element={<Authoring.QuestionEditPage />} />

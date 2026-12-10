@@ -11,6 +11,8 @@ const TABS = [
   { to: 'summary', label: 'Summary' },
   { to: 'monitor', label: 'Monitor' },
   { to: 'results', label: 'Results' },
+  { to: 'grading', label: 'Grading' },
+  { to: 'analytics', label: 'Analytics' },
 ] as const;
 
 export function ExamTabs({ examId, title, status }: { examId: string; title: string; status?: string }) {
