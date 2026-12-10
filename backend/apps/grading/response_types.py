@@ -24,7 +24,13 @@ from typing import Annotated, Any, Literal, Union
 from pydantic import Field, ValidationError, model_validator
 
 from .api import Issue, ResponseInvalid
-from .numbers import parse_number
+from .numbers import (
+    count_decimal_places,
+    count_significant_figures,
+    parse_number,
+    round_places,
+    round_significant,
+)
 from .schema import Num, StrictModel, issues_from_pydantic
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
@@ -76,7 +82,39 @@ class ToleranceRule(StrictModel):
         return self
 
 
-NumericRule = Annotated[Union[ExactRule, RangeRule, ToleranceRule], Field(discriminator="type")]
+class SignificantFiguresRule(StrictModel):
+    """The response must equal ``value`` rounded (half away from zero) to ``figures``
+    significant figures *and* be written with the right number of them.
+
+    ``mode="round"``: exactly ``figures`` significant figures as typed
+    (``0.00405`` for 0.004050 at 3 s.f.; ``0.004050`` is refused).
+    ``mode="at_least"``: ``figures`` or more as typed - the numeric value still has
+    to equal the rounded value, so only trailing zeros may be added (``0.004050``)."""
+
+    type: Literal["significant_figures"]
+    value: Num
+    figures: int = Field(ge=1, le=15, strict=True)
+    mode: Literal["round", "at_least"] = "round"
+
+
+class DecimalPlacesRule(StrictModel):
+    """The response must equal ``value`` rounded to ``places`` decimal places.
+
+    ``rounding="half_up"`` rounds half away from zero (2.675 -> 2.68, -2.675 -> -2.68);
+    ``"truncate"`` cuts toward zero. With ``require_exact_places`` the text must also be
+    written with exactly ``places`` digits after the decimal point (``3.10``, not ``3.1``)."""
+
+    type: Literal["decimal_places"]
+    value: Num
+    places: int = Field(ge=0, le=12, strict=True)
+    rounding: Literal["half_up", "truncate"] = "half_up"
+    require_exact_places: bool = False
+
+
+NumericRule = Annotated[
+    Union[ExactRule, RangeRule, ToleranceRule, SignificantFiguresRule, DecimalPlacesRule],
+    Field(discriminator="type"),
+]
 
 
 class PartialEntry(StrictModel):
@@ -118,9 +156,34 @@ class TextKey(StrictModel):
         return self
 
 
-def rule_matches(rule: Any, value: Fraction) -> bool:
+def significant_figures_target(rule: SignificantFiguresRule) -> Fraction:
+    return round_significant(parse_number(rule.value), rule.figures)
+
+
+def decimal_places_target(rule: DecimalPlacesRule) -> Fraction:
+    return round_places(parse_number(rule.value), rule.places, rule.rounding)
+
+
+def rule_matches(rule: Any, value: Fraction, text: str | None = None) -> bool:
     """Exact (Fraction) test of one numeric rule. Edges are inclusive for
-    ``exact``/``tolerance``; ``range`` follows its own inclusive flags."""
+    ``exact``/``tolerance``; ``range`` follows its own inclusive flags.
+
+    ``text`` is the student's typed string. Only ``significant_figures`` and
+    ``decimal_places`` (with ``require_exact_places``) look at how the number was
+    written; without ``text`` they check the numeric value alone."""
+    if isinstance(rule, SignificantFiguresRule):
+        if value != significant_figures_target(rule):
+            return False
+        if text is None:
+            return True
+        typed = count_significant_figures(text)
+        return typed == rule.figures if rule.mode == "round" else typed >= rule.figures
+    if isinstance(rule, DecimalPlacesRule):
+        if value != decimal_places_target(rule):
+            return False
+        if text is None or not rule.require_exact_places:
+            return True
+        return count_decimal_places(text) == rule.places
     if isinstance(rule, ExactRule):
         return value == parse_number(rule.value)
     if isinstance(rule, RangeRule):
@@ -231,6 +294,12 @@ def validate_definition(qtype: str, definition: Any) -> list[Issue]:
         return [_issue("invalid_definition", "definition must be an object.", "definition")]
     if qtype in ("mcq", "msq"):
         _check_items(definition, "options", 2, 10, issues)
+        if qtype == "msq":
+            issues += selection_limit_issues(definition)
+        else:
+            for key in ("min_selections", "max_selections"):
+                if key in definition:
+                    issues.append(_issue("unexpected_key", f"{key} applies to msq only.", f"definition.{key}"))
     elif qtype == "true_false":
         pass
     elif qtype == "numerical":
@@ -256,6 +325,58 @@ def validate_definition(qtype: str, definition: Any) -> list[Issue]:
     else:
         issues.append(_issue("unknown_type", f'Unknown question type "{qtype}".', "type"))
     return issues
+
+
+def selection_limits(definition: Any) -> tuple[int | None, int | None]:
+    """(min_selections, max_selections) of an msq definition; ``None`` = not set.
+    Malformed values are ignored here (``selection_limit_issues`` reports them)."""
+    if not isinstance(definition, dict):
+        return None, None
+
+    def one(key: str) -> int | None:
+        v = definition.get(key)
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+    return one("min_selections"), one("max_selections")
+
+
+def selection_limit_issues(definition: dict) -> list[Issue]:
+    """Validate the optional ``min_selections`` / ``max_selections`` of an msq."""
+    issues: list[Issue] = []
+    n = len(option_ids(definition))
+    for key in ("min_selections", "max_selections"):
+        if key not in definition or definition[key] is None:
+            continue
+        v = definition[key]
+        path = f"definition.{key}"
+        if isinstance(v, bool) or not isinstance(v, int):
+            issues.append(_issue("invalid_selection_limit", f"{key} must be a whole number.", path))
+        elif v < 1:
+            issues.append(_issue("invalid_selection_limit", f"{key} must be at least 1.", path))
+        elif v > n:
+            issues.append(_issue("invalid_selection_limit", f"{key} cannot exceed the number of options ({n}).", path))
+    lo, hi = selection_limits({k: definition.get(k) for k in ("min_selections", "max_selections")})
+    if lo is not None and hi is not None and lo > hi:
+        issues.append(_issue("invalid_selection_limit", "min_selections cannot exceed max_selections.", "definition.min_selections"))
+    return issues
+
+
+def _selection_answer_issues(definition: dict, answer_key: dict, correct: list[str]) -> list[Issue]:
+    """Can a student reach full marks inside the selection limits?"""
+    lo, hi = selection_limits(definition)
+    if lo is None and hi is None:
+        return []
+    sets = [list(correct)] + [s for s in answer_key.get("accepted_sets", []) or [] if isinstance(s, list)]
+    fits = [(lo is None or len(s) >= lo) and (hi is None or len(s) <= hi) for s in sets]
+    if not any(fits):
+        return [_issue("selection_limits_exclude_answer",
+                       "No correct set can be selected within min_selections/max_selections, so full marks are unreachable.",
+                       "definition.max_selections" if hi is not None and any(len(s) > hi for s in sets) else "definition.min_selections")]
+    if not all(fits):
+        return [_issue("selection_limits_exclude_answer",
+                       "Some accepted sets are outside min_selections/max_selections and can never be chosen.",
+                       "answer_key.accepted_sets", "warning")]
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +419,8 @@ def validate_answer_key(qtype: str, definition: Any, answer_key: Any) -> list[Is
                     elif members and frozenset(members) in seen:
                         issues.append(_issue("duplicate_set", "This set repeats another correct set.", path, "warning"))
                     seen.append(frozenset(members))
+        if qtype == "msq" and correct:
+            issues += _selection_answer_issues(definition, answer_key, correct)
         extra = set(answer_key) - {"correct", "accepted_sets"}
         for k in sorted(extra):
             issues.append(_issue("unexpected_key", f'Unexpected key "{k}".', f"answer_key.{k}"))
@@ -407,6 +530,11 @@ def normalize_response(qtype: str, definition: dict, payload: Any) -> dict | Non
         unknown = [s for s in sel if s not in ids]
         if unknown:
             raise ResponseInvalid("Unknown option.", "selected")
+        _, max_sel = selection_limits(definition)
+        if max_sel is not None and len(sel) > max_sel:
+            raise ResponseInvalid(
+                f"Select at most {max_sel} option{'s' if max_sel != 1 else ''}.", "selected"
+            )
         return {"selected": [i for i in ids if i in sel]} if sel else None
     if qtype == "true_false":
         data = _expect_keys(payload, {"value"})
@@ -498,8 +626,11 @@ def msq_facts(definition: dict, answer_key: dict, selected: list[str] | set[str]
     correct_selected = len(chosen & correct)
     incorrect_selected = len(chosen - correct)
     exact = bool(chosen) and (chosen == correct or chosen in accepted)
+    lowest, _ = selection_limits(definition)
     return {
         "unanswered": not chosen,
+        "correct_ids": [i for i in ids if i in correct],  # internal: never stored in grade details
+        "below_min": bool(chosen) and lowest is not None and len(chosen) < lowest,
         "selected": [i for i in ids if i in chosen],
         "correct_selected": correct_selected,
         "incorrect_selected": incorrect_selected,
@@ -522,9 +653,9 @@ def normalize_text(value: str, key: dict) -> str:
     return text
 
 
-def _first_match(rules: list[Any], value: Fraction) -> int | None:
+def _first_match(rules: list[Any], value: Fraction, text: str | None = None) -> int | None:
     for i, rule in enumerate(rules):
-        if rule_matches(rule, value):
+        if rule_matches(rule, value, text):
             return i
     return None
 
@@ -550,7 +681,7 @@ def evaluate_facts(qtype: str, definition: dict, answer_key: dict, response: dic
                 facts["components_attempted"] = len(values)
                 correct = 0
                 for fid, text in values.items():
-                    if _first_match(key.fields[fid].accepted, Fraction(Decimal(text))) is not None:
+                    if _first_match(key.fields[fid].accepted, Fraction(Decimal(text)), text) is not None:
                         correct += 1
                 facts["components_correct"] = correct
         facts["all_correct"] = total > 0 and facts["components_correct"] == total
@@ -569,12 +700,12 @@ def evaluate_facts(qtype: str, definition: dict, answer_key: dict, response: dic
     if qtype == "numerical":
         key = NumericalKey.model_validate(answer_key)
         value = Fraction(Decimal(response["value"]))
-        hit = _first_match(key.accepted, value)
+        hit = _first_match(key.accepted, value, response["value"])
         facts = {"unanswered": False, "correct": hit is not None, "partial": False,
                  "fraction": Fraction(1) if hit is not None else Fraction(0), "rule_index": hit}  # fmt: skip
         if hit is None:
             for i, entry in enumerate(key.partial):
-                if rule_matches(entry.match, value):
+                if rule_matches(entry.match, value, response["value"]):
                     facts.update(partial=True, fraction=parse_number(entry.fraction), rule_index=i)
                     break
         return facts
@@ -582,3 +713,23 @@ def evaluate_facts(qtype: str, definition: dict, answer_key: dict, response: dic
         wanted = {normalize_text(a, answer_key) for a in answer_key["accepted"]}
         return {"unanswered": False, "correct": normalize_text(response["value"], answer_key) in wanted}
     raise ResponseInvalid(f'Unknown question type "{qtype}".')
+
+
+def answer_format_hint(answer_key: Any) -> str | None:
+    """Student-safe note about *how* a numerical answer must be written, taken from
+    the key's ``significant_figures`` / ``decimal_places`` rules; ``None`` when the
+    key does not constrain the format. Never reveals the value."""
+    if not isinstance(answer_key, dict):
+        return None
+    for rule in answer_key.get("accepted", []) or []:
+        if not isinstance(rule, dict):
+            continue
+        if rule.get("type") == "significant_figures" and isinstance(rule.get("figures"), int):
+            n = rule["figures"]
+            noun = "significant figure" if n == 1 else "significant figures"
+            return f"Give your answer to {'at least ' if rule.get('mode') == 'at_least' else ''}{n} {noun}."
+        if rule.get("type") == "decimal_places" and isinstance(rule.get("places"), int):
+            n = rule["places"]
+            noun = "decimal place" if n == 1 else "decimal places"
+            return f"Give your answer to {'exactly ' if rule.get('require_exact_places') else ''}{n} {noun}."
+    return None

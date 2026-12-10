@@ -29,7 +29,7 @@ export function VersionHistory({
               <th scope="col">Student-facing summary</th>
               <th scope="col" className="num">Used by</th>
               <th scope="col">Created</th>
-              <th scope="col">Parameters</th>
+              <th scope="col">Policy and parameters</th>
               <th scope="col"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -46,6 +46,12 @@ export function VersionHistory({
                 <td>
                   <details>
                     <summary className="cursor-pointer text-sm">Show</summary>
+                    {(v as PresetVersion & { admin_explanation?: string }).admin_explanation && (
+                      <div className="mt-1">
+                        <span className="tag tag-warning">Private: staff only</span>
+                        <p className="pb-prose">{(v as PresetVersion & { admin_explanation?: string }).admin_explanation}</p>
+                      </div>
+                    )}
                     <pre className="ops-pre">{JSON.stringify(v.params, null, 2)}</pre>
                   </details>
                 </td>

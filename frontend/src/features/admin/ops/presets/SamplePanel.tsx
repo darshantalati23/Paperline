@@ -1,13 +1,13 @@
-import type { SampleQuestion } from '../types';
+import type { PolicySample } from './policyTypes';
 
 const LETTERS = 'abcdefghij';
 
-export function defaultSample(type: 'msq' | 'mcq'): SampleQuestion {
+export function defaultSample(type: 'msq' | 'mcq'): PolicySample {
   return { type, options: ['a', 'b', 'c', 'd'], correct: type === 'msq' ? ['a', 'c'] : ['b'] };
 }
 
 /** Option ids and the answer key of the question used to preview the policy. */
-export function SamplePanel({ sample, onChange }: { sample: SampleQuestion; onChange: (s: SampleQuestion) => void }) {
+export function SamplePanel({ sample, onChange }: { sample: PolicySample; onChange: (s: PolicySample) => void }) {
   const multi = sample.type === 'msq';
   const rename = (index: number, next: string) => {
     const old = sample.options[index];
@@ -73,6 +73,27 @@ export function SamplePanel({ sample, onChange }: { sample: SampleQuestion; onCh
         Add option
       </button>
       <span className="ops-hint ml-2">2 to 10 options.</span>
+      {multi && (
+        <fieldset className="pb-limits mt-3">
+          <legend className="ops-subtitle">Selection limits of the real question (optional)</legend>
+          <div className="pb-limit-row">
+            <div className="field">
+              <label className="field-label" htmlFor="sample-min">At least</label>
+              <input id="sample-min" className="input ops-narrow" type="number" min={1} max={sample.options.length} value={sample.min_selections ?? ''}
+                onChange={(e) => onChange({ ...sample, min_selections: e.target.value ? Number(e.target.value) : undefined })} />
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="sample-max">At most</label>
+              <input id="sample-max" className="input ops-narrow" type="number" min={1} max={sample.options.length} value={sample.max_selections ?? ''}
+                onChange={(e) => onChange({ ...sample, max_selections: e.target.value ? Number(e.target.value) : undefined })} />
+            </div>
+          </div>
+          <p className="ops-hint">
+            Questions can limit how many options a student may choose (set on the question, not in the preset). Selections above the maximum
+            are rejected by the server, so the truth table and score range leave them out.
+          </p>
+        </fieldset>
+      )}
     </section>
   );
 }

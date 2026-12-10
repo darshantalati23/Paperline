@@ -5,7 +5,10 @@ import { ErrorNotice, PageHeader, TextAreaField, TextField } from '@/components/
 import { errorMessage } from '@/lib/api';
 import { QUESTION_TYPE_LABELS } from '@/lib/types';
 import { gradingApi } from '../client';
-import type { Params, Preset, PresetVersion, SampleQuestion, StrategyInfo } from '../types';
+import type { Params, Preset, PresetVersion, StrategyInfo } from '../types';
+import './presets.css';
+import type { PolicySample } from './policyTypes';
+import { TemplatePicker } from './TemplatePicker';
 import { ParamsForm } from './ParamsForm';
 import { SamplePanel, defaultSample } from './SamplePanel';
 import { ValidationPreview } from './ValidationPreview';
@@ -42,7 +45,7 @@ export function EditorForm({ strategies, preset, seed, back }: { strategies: Str
   const [notes, setNotes] = useState('');
   const [strategy, setStrategy] = useState(initial?.strategy ?? firstStrategy.key);
   const [params, setParams] = useState<Params>(() => clone(initial?.params ?? firstStrategy.defaults));
-  const [sample, setSample] = useState<Record<string, SampleQuestion>>({});
+  const [sample, setSample] = useState<Record<string, PolicySample>>({});
   const [jsonText, setJsonText] = useState<string | null>(null);
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -88,6 +91,14 @@ export function EditorForm({ strategies, preset, seed, back }: { strategies: Str
     setJsonText(null);
     setNotice(`Loaded the parameters of version ${v.version}. Saving creates a new version; ${v.ref} itself is not changed.`);
     window.scrollTo({ top: 0 });
+  };
+  const applyTemplate = (p: Preset, v: PresetVersion) => {
+    setStrategy(v.strategy);
+    setParams(clone(v.params));
+    setJsonText(null);
+    if (!name.trim() || name.endsWith('(copy)')) setName(`${p.name} (copy)`);
+    if (!description.trim()) setDescription(p.description);
+    setNotice(`Loaded the policy of "${p.name}". Edit it below; saving creates a new, independent preset.`);
   };
   const applyJson = () => {
     try {
@@ -167,6 +178,8 @@ export function EditorForm({ strategies, preset, seed, back }: { strategies: Str
 
       <div className="ops-editor">
         <div className="ops-editor-main">
+          {isNew && !seed && <TemplatePicker strategies={strategies} onPick={applyTemplate} />}
+
           <section className="ops-block" aria-labelledby="ident-title">
             <h2 id="ident-title" className="text-lg">{isNew ? 'Identity' : 'Details'}</h2>
             <div className="ops-grid-2 mt-2">
@@ -223,7 +236,7 @@ export function EditorForm({ strategies, preset, seed, back }: { strategies: Str
           <section className="ops-block" aria-labelledby="params-title">
             <h2 id="params-title" className="text-lg">Parameters</h2>
             <p className="ops-hint">Numbers may be written as 4, -1, 0.25 or 1/3. Marks are stored exactly, never as floating point.</p>
-            {info && <ParamsForm schema={info.params_schema} params={params} onChange={(p) => { setParams(p); setJsonText(null); }} optionIds={optionIds} issues={issues} />}
+            {info && <ParamsForm schema={info.params_schema} params={params} onChange={(p) => { setParams(p); setJsonText(null); }} optionIds={optionIds} issues={issues} stats={validation.result?.rule_stats ?? null} />}
             <details className="ops-advanced mt-4" onToggle={(e) => { if (!(e.currentTarget as HTMLDetailsElement).open) { setJsonText(null); setJsonError(null); } }}>
               <summary>Advanced: JSON</summary>
               <p className="ops-hint mt-2">Edit the raw parameters. Nothing is executed; the backend validates the structure again on save.</p>

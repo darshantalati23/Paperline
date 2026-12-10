@@ -41,8 +41,9 @@ from .response_types import (
     msq_facts,
     normalize_response,
     option_ids,
+    selection_limits,
 )
-from .rules import RuleSet, evaluate_rules, option_refs, static_truth
+from .rules import RuleSet, describe_action, describe_condition, eval_condition, evaluate_rules, option_refs, static_truth
 from .schema import GradingConfigError, Num, StrictModel, issues_from_pydantic
 
 ZERO = Fraction(0)
@@ -138,6 +139,14 @@ class Strategy:
     def summary(self, qtype: str, p: Any) -> str:
         raise NotImplementedError
 
+    def explain(self, qtype: str, p: Any) -> str:
+        """PRIVATE plain-language description of the whole policy (admin only)."""
+        return self.summary(qtype, p)
+
+    def stats(self, ctx: "QuestionContext", p: Any) -> dict | None:
+        """Per-rule "fires for N of M selections" for rule-like strategies, else None."""
+        return None
+
     def check(self, p: Any) -> list[Issue]:
         """Preset-level semantic checks (the schema was already validated)."""
         return []
@@ -164,10 +173,15 @@ class MsqStrategy(Strategy):
     types = ("msq",)
 
     def subsets(self, ctx: QuestionContext) -> list[tuple[str, ...]]:
+        """Every selection a student can actually submit (``max_selections`` is
+        enforced when the response is normalised, so larger sets are impossible)."""
         ids = option_ids(ctx.definition)
         if len(ids) <= ENUMERATION_LIMIT:
-            return list(chain.from_iterable(combinations(ids, k) for k in range(len(ids) + 1)))
-        return representative_subsets(ids, ctx.answer_key.get("correct", []))
+            rows = list(chain.from_iterable(combinations(ids, k) for k in range(len(ids) + 1)))
+        else:
+            rows = representative_subsets(ids, ctx.answer_key.get("correct", []))
+        _, top = selection_limits(ctx.definition)
+        return [r for r in rows if top is None or len(r) <= top]
 
     def outcomes(self, ctx: QuestionContext, p: Any) -> list[tuple[tuple[str, ...], Outcome]]:
         return [
@@ -216,6 +230,13 @@ def representative_subsets(ids: list[str], correct: list[str]) -> list[tuple[str
             seen.add(c)
             rows.append(tuple(sorted(c, key=order.get)))  # type: ignore[arg-type]
     return rows
+
+
+def _selection_rows(strategy: "MsqStrategy", ctx: QuestionContext) -> list[tuple[str, ...]] | None:
+    """All selectable subsets when the question is small enough to enumerate, else None."""
+    if len(option_ids(ctx.definition)) > ENUMERATION_LIMIT:
+        return None
+    return strategy.subsets(ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -269,6 +290,18 @@ class FixedStrategy(Strategy):
             f"{signed(parse_number(p.unanswered))} unanswered"
         )
 
+    def explain(self, qtype, p):
+        text = (
+            f"A correct answer scores {signed(parse_number(p.correct))}; an incorrect answer scores {signed(parse_number(p.incorrect))}; "
+            f"leaving it blank scores {signed(parse_number(p.unanswered))}."
+        )
+        if qtype == "numerical":
+            text += (
+                " The answer key decides what is correct: its accepted rules are tried first, then its partial-credit ranges "
+                "in order (first match wins); a partial match scores the correct marks times that range's fraction."
+            )
+        return text
+
     def check(self, p):
         issues = self._negative_max(parse_number(p.correct), "params.correct")
         if parse_number(p.correct) < parse_number(p.incorrect):
@@ -314,6 +347,12 @@ class FractionalNegativeStrategy(Strategy):
         return (
             f"{signed(parse_number(p.marks))} correct, {signed(self._penalty(p))} incorrect, "
             f"{signed(parse_number(p.unanswered))} unanswered"
+        )
+
+    def explain(self, qtype, p):
+        return (
+            f"A correct answer scores {signed(parse_number(p.marks))}. A wrong answer loses {fmt(parse_number(p.negative_fraction))} of the "
+            f"marks, i.e. {signed(self._penalty(p))}. A blank answer scores {signed(parse_number(p.unanswered))}."
         )
 
     def check(self, p):
@@ -364,6 +403,12 @@ class MsqExactStrategy(MsqStrategy):
             f"{signed(parse_number(p.incorrect))} otherwise, {signed(parse_number(p.unanswered))} unanswered"
         )
 
+    def explain(self, qtype, p):
+        return (
+            f"Selecting exactly the correct options (or one of the accepted alternative sets) scores {signed(parse_number(p.correct))}. "
+            f"Any other selection scores {signed(parse_number(p.incorrect))}. Blank scores {signed(parse_number(p.unanswered))}."
+        )
+
     def check(self, p):
         return self._negative_max(parse_number(p.correct), "params.correct")
 
@@ -402,6 +447,13 @@ class MsqSubsetPartialStrategy(MsqStrategy):
             f"{signed(parse_number(p.unanswered))} unanswered"
         )
 
+    def explain(self, qtype, p):
+        return (
+            f"The exact correct set scores {signed(parse_number(p.full))}. If any incorrect option is selected the score is "
+            f"{signed(parse_number(p.incorrect))}. Otherwise each correct option selected adds {signed(parse_number(p.per_correct))}. "
+            f"Blank scores {signed(parse_number(p.unanswered))}."
+        )
+
     def check(self, p):
         issues = self._negative_max(parse_number(p.full), "params.full")
         if parse_number(p.per_correct) < 0:
@@ -436,6 +488,13 @@ class MsqProportionalStrategy(MsqStrategy):
             f"Up to {signed(parse_number(p.full))}, in proportion to the correct options chosen; "
             f"{signed(parse_number(p.incorrect))} if any incorrect option is chosen; "
             f"{signed(parse_number(p.unanswered))} unanswered"
+        )
+
+    def explain(self, qtype, p):
+        return (
+            f"The exact correct set scores {signed(parse_number(p.full))}. If any incorrect option is selected the score is "
+            f"{signed(parse_number(p.incorrect))}. Otherwise the score is {signed(parse_number(p.full))} x (correct options selected / "
+            f"correct options in the key). Blank scores {signed(parse_number(p.unanswered))}."
         )
 
     def check(self, p):
@@ -499,6 +558,16 @@ class MsqWeightedStrategy(MsqStrategy):
         bottom = max(bottom, lo) if lo is not None else bottom
         return "Partial credit by option weights" + _limit_text(bottom, top)
 
+    def explain(self, qtype, p):
+        parts = ", ".join(f"{k} {signed(parse_number(v))}" for k, v in p.weights.items())
+        lo, hi = p.limits()
+        text = f"Each selected option adds its own weight ({parts}); options without a weight count 0. The sum is the score."
+        if lo is not None or hi is not None:
+            text += " The result is limited to " + " and ".join(
+                x for x in (f"at least {fmt(lo)}" if lo is not None else "", f"at most {fmt(hi)}" if hi is not None else "") if x
+            ) + "."
+        return text + f" Blank scores {signed(parse_number(p.unanswered))}."
+
     def check(self, p):
         return _limit_issues(p)
 
@@ -536,6 +605,18 @@ class MsqCorrectMinusIncorrectStrategy(MsqStrategy):
         lo, hi = p.limits()
         text = f"{signed(parse_number(p.per_correct))} per correct option, {signed(-parse_number(p.per_incorrect))} per incorrect option"
         return text + _limit_text(lo, hi)
+
+    def explain(self, qtype, p):
+        lo, hi = p.limits()
+        text = (
+            f"Each correct option selected adds {signed(parse_number(p.per_correct))} and each incorrect option selected subtracts "
+            f"{fmt(parse_number(p.per_incorrect))}."
+        )
+        if lo is not None or hi is not None:
+            text += " The result is limited to " + " and ".join(
+                x for x in (f"at least {fmt(lo)}" if lo is not None else "", f"at most {fmt(hi)}" if hi is not None else "") if x
+            ) + "."
+        return text + f" Blank scores {signed(parse_number(p.unanswered))}."
 
     def check(self, p):
         issues = _limit_issues(p)
@@ -589,6 +670,41 @@ class MsqCombinationStrategy(MsqStrategy):
     def summary(self, qtype, p):
         scores = [parse_number(c.score) for c in p.combinations] + [parse_number(p.default)]
         return f"Marks depend on the combination of options selected; max {fmt(max(scores))}, min {fmt(min(scores))}"
+
+    def explain(self, qtype, p):
+        lines = [f"{' + '.join(c.options)}: {signed(parse_number(c.score))}" for c in p.combinations]
+        return (
+            "The score depends on the exact set of options selected (order does not matter). "
+            + "; ".join(lines)
+            + f". Any other selection scores {signed(parse_number(p.default))}. Blank scores {signed(parse_number(p.unanswered))}."
+        )
+
+    def stats(self, ctx, p):
+        rows = _selection_rows(self, ctx)
+        if rows is None:
+            return None
+        matches = [0] * len(p.combinations)
+        fires = [0] * len(p.combinations)
+        shadow: list[set[int]] = [set() for _ in p.combinations]
+        default = 0
+        for sel in rows:
+            if not sel:
+                continue
+            hits = [i for i, c in enumerate(p.combinations) if set(c.options) == set(sel)]
+            for i in hits:
+                matches[i] += 1
+            if hits:
+                fires[hits[0]] += 1
+                for i in hits[1:]:
+                    shadow[i].add(hits[0])
+            else:
+                default += 1
+        items = [
+            {"index": i, "label": " + ".join(c.options), "matches": matches[i], "fires": fires[i], "shadowed_by": sorted(shadow[i])}
+            for i, c in enumerate(p.combinations)
+        ]
+        return {"kind": "combinations", "total": len(rows), "items": items, "default_fires": default,
+                "unanswered": sum(1 for r in rows if not r)}
 
     def check(self, p):
         issues: list[Issue] = []
@@ -658,6 +774,43 @@ class MsqRulesStrategy(MsqStrategy):
     def summary(self, qtype, p):
         return f"Marks depend on the options selected; max {fmt(parse_number(p.max_score))}, min {fmt(parse_number(p.min_score))}"
 
+    def explain(self, qtype, p):
+        lines = ["Rules are checked from top to bottom; the first rule whose condition is true decides the score."]
+        for i, rule in enumerate(p.rules):
+            name = f' "{rule.label}"' if rule.label else ""
+            lines.append(f"{i + 1}.{name} If {describe_condition(rule.when)}, then {describe_action(rule.then)}.")
+        lines.append(f"If no rule matches, {describe_action(p.default)}.")
+        lines.append(f"The result is limited to between {fmt(parse_number(p.min_score))} and {fmt(parse_number(p.max_score))}.")
+        return "\n".join(lines)
+
+    def stats(self, ctx, p):
+        rows = _selection_rows(self, ctx)
+        if rows is None:
+            return None
+        n = len(p.rules)
+        matches, fires = [0] * n, [0] * n
+        shadow: list[set[int]] = [set() for _ in range(n)]
+        default = 0
+        blank_default = False
+        for sel in rows:
+            facts = msq_facts(ctx.definition, ctx.answer_key, sel)
+            hits = [i for i, r in enumerate(p.rules) if eval_condition(r.when, facts)]
+            for i in hits:
+                matches[i] += 1
+            if hits:
+                fires[hits[0]] += 1
+                for i in hits[1:]:
+                    shadow[i].add(hits[0])
+            else:
+                default += 1
+                blank_default = blank_default or not sel
+        items = [
+            {"index": i, "label": r.label or f"Rule {i + 1}", "matches": matches[i], "fires": fires[i], "shadowed_by": sorted(shadow[i])}
+            for i, r in enumerate(p.rules)
+        ]
+        return {"kind": "rules", "total": len(rows), "items": items, "default_fires": default,
+                "unanswered": sum(1 for r in rows if not r), "blank_uses_default": blank_default}
+
     def check(self, p):
         issues: list[Issue] = []
         lo, hi = parse_number(p.min_score), parse_number(p.max_score)
@@ -686,12 +839,278 @@ class MsqRulesStrategy(MsqStrategy):
         if issues:
             return issues
         # Semantic reachability: which rule decides each possible selection?
-        hit: set[int | None] = set()
-        for subset in self.subsets(ctx):
-            hit.add(evaluate_rules(p, msq_facts(ctx.definition, ctx.answer_key, subset)).rule_index)
-        for i, rule in enumerate(p.rules):
-            if i not in hit and len(option_ids(ctx.definition)) <= ENUMERATION_LIMIT:
-                issues.append(_issue("rule_never_applies", f"Rule {i + 1} never decides the score for this question.", f"params.rules[{i}]", "warning"))
+        stats = self.stats(ctx, p)
+        if stats is not None:
+            for item in stats["items"]:
+                i = item["index"]
+                if item["fires"] > 0:
+                    continue
+                if item["matches"] == 0:
+                    msg = f"Rule {i + 1} never matches any possible selection for this question."
+                else:
+                    covered = ", ".join(str(j + 1) for j in item["shadowed_by"])
+                    what = (
+                        "the only selection it matches is"
+                        if item["matches"] == 1
+                        else f"all {item['matches']} selections it matches are"
+                    )
+                    msg = f"Rule {i + 1} can never fire: {what} already decided by earlier rule {covered}."
+                issues.append(_issue("rule_never_applies", msg, f"params.rules[{i}]", "warning"))
+            if stats["blank_uses_default"]:
+                blank = evaluate_rules(p, msq_facts(ctx.definition, ctx.answer_key, ()))
+                if blank.score != 0:
+                    issues.append(_issue(
+                        "blank_uses_default",
+                        f"A blank answer is not caught by any rule, so it scores the default ({signed(blank.score)}). "
+                        "Add a rule for 'nothing selected' if blanks should be treated separately.",
+                        "params.default", "warning",
+                    ))
+        return issues + super().check_question(ctx, p)
+
+
+
+# ---------------------------------------------------------------------------
+# msq_threshold
+# ---------------------------------------------------------------------------
+
+
+class Tier(StrictModel):
+    min_correct: int = Field(ge=1, le=10, strict=True)
+    score: Num
+
+
+class MsqThresholdParams(StrictModel):
+    tiers: list[Tier] = Field(min_length=1, max_length=10)
+    default: Num = "0"
+    any_wrong: Num | None = None
+    unanswered: Num = "0"
+
+
+class MsqThresholdStrategy(MsqStrategy):
+    key = "msq_threshold"
+    label = "MSQ - score tiers by correct options"
+    description = (
+        "Score tiers by how many correct options were chosen (for example 3 or more = 4 marks, 2 = 2 marks, 1 = 1 mark). "
+        "The highest tier reached applies. Optionally, choosing any incorrect option overrides every tier with a fixed penalty."
+    )
+    Params = MsqThresholdParams
+    defaults = {
+        "tiers": [{"min_correct": 2, "score": "4"}, {"min_correct": 1, "score": "1"}],
+        "default": "0", "any_wrong": "-1", "unanswered": "0",
+    }  # fmt: skip
+
+    @staticmethod
+    def tier_for(p: Any, correct_selected: int) -> int | None:
+        """Index of the tier with the highest ``min_correct`` that is reached."""
+        best: int | None = None
+        for i, t in enumerate(p.tiers):
+            if t.min_correct <= correct_selected and (best is None or t.min_correct > p.tiers[best].min_correct):
+                best = i
+        return best
+
+    def grade_answered(self, facts, p):
+        if p.any_wrong is not None and facts["incorrect_selected"] > 0:
+            score = parse_number(p.any_wrong)
+            return Outcome(score, _msq_sentence(facts, score))
+        best = self.tier_for(p, facts["correct_selected"])
+        score = parse_number(p.default) if best is None else parse_number(p.tiers[best].score)
+        return Outcome(score, _msq_sentence(facts, score))
+
+    def summary(self, qtype, p):
+        scores = [parse_number(t.score) for t in p.tiers] + [parse_number(p.default)]
+        text = f"Marks rise with the number of correct options chosen; max {fmt(max(scores))}"
+        if p.any_wrong is not None:
+            text += f"; {signed(parse_number(p.any_wrong))} if any incorrect option is chosen"
+        return text + f"; {signed(parse_number(p.unanswered))} unanswered"
+
+    def explain(self, qtype, p):
+        lines = []
+        if p.any_wrong is not None:
+            lines.append(f"If any incorrect option is selected the score is {signed(parse_number(p.any_wrong))}, whatever else was chosen.")
+        lines.append("Otherwise the highest tier reached applies:")
+        for t in sorted(p.tiers, key=lambda t: -t.min_correct):
+            lines.append(f"  - at least {_plural(t.min_correct, 'correct option')} selected: {signed(parse_number(t.score))}")
+        lines.append(f"  - fewer than the lowest tier: {signed(parse_number(p.default))}")
+        lines.append(f"Blank scores {signed(parse_number(p.unanswered))}.")
+        return "\n".join(lines)
+
+    def stats(self, ctx, p):
+        rows = _selection_rows(self, ctx)
+        if rows is None:
+            return None
+        n = len(p.tiers)
+        matches, fires = [0] * n, [0] * n
+        shadow: list[set[int]] = [set() for _ in range(n)]
+        default = wrong = 0
+        for sel in rows:
+            if not sel:
+                continue
+            facts = msq_facts(ctx.definition, ctx.answer_key, sel)
+            reached = [i for i, t in enumerate(p.tiers) if t.min_correct <= facts["correct_selected"]]
+            for i in reached:
+                matches[i] += 1
+            if p.any_wrong is not None and facts["incorrect_selected"] > 0:
+                wrong += 1
+                for i in reached:
+                    shadow[i].add(-1)
+                continue
+            best = self.tier_for(p, facts["correct_selected"])
+            if best is None:
+                default += 1
+            else:
+                fires[best] += 1
+                for i in reached:
+                    if i != best:
+                        shadow[i].add(best)
+        items = [
+            {"index": i, "label": f"At least {t.min_correct} correct", "matches": matches[i], "fires": fires[i],
+             "shadowed_by": sorted(j for j in shadow[i] if j >= 0), "overridden_by_penalty": -1 in shadow[i]}
+            for i, t in enumerate(p.tiers)
+        ]
+        return {"kind": "tiers", "total": len(rows), "items": items, "default_fires": default,
+                "penalty_fires": wrong, "unanswered": sum(1 for r in rows if not r)}
+
+    def check(self, p):
+        issues: list[Issue] = []
+        seen: dict[int, int] = {}
+        for i, t in enumerate(p.tiers):
+            if t.min_correct in seen:
+                issues.append(_issue("duplicate_tier", f"Tier {i + 1} repeats the threshold of tier {seen[t.min_correct] + 1}.", f"params.tiers[{i}].min_correct"))
+            else:
+                seen[t.min_correct] = i
+        ordered = sorted(p.tiers, key=lambda t: t.min_correct)
+        for lower, upper in zip(ordered, ordered[1:]):
+            if parse_number(upper.score) < parse_number(lower.score):
+                issues.append(_issue("tier_not_monotonic",
+                                     f"Reaching {upper.min_correct} correct options scores less than reaching only {lower.min_correct}.",
+                                     "params.tiers", "warning"))
+                break
+        top = max([parse_number(t.score) for t in p.tiers] + [parse_number(p.default), parse_number(p.unanswered)])
+        return issues + self._negative_max(top, "params.tiers")
+
+    def check_question(self, ctx, p):
+        total = len(ctx.answer_key.get("correct", []))
+        issues = [
+            _issue("tier_unreachable", f"Tier {i + 1} needs {t.min_correct} correct options but the question only has {total}.", f"params.tiers[{i}].min_correct", "warning")
+            for i, t in enumerate(p.tiers)
+            if t.min_correct > total
+        ]
+        return issues
+
+
+# ---------------------------------------------------------------------------
+# msq_groups
+# ---------------------------------------------------------------------------
+
+
+class Group(StrictModel):
+    name: str = Field(min_length=1, max_length=80)
+    options: list[str] = Field(min_length=1, max_length=10)
+    mode: Literal["all_or_nothing", "per_correct"] = "all_or_nothing"
+    score: Num = "0"  # all_or_nothing: awarded when this group's selection is exactly right
+    otherwise: Num = "0"  # all_or_nothing: scored when it is not
+    per_correct: Num = "0"  # per_correct: per correct option of this group selected
+    per_incorrect: Num = "0"  # per_correct: magnitude subtracted per wrong option of this group
+
+    @field_validator("options")
+    @classmethod
+    def _unique(cls, v: list[str]) -> list[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("Option ids must be unique.")
+        return v
+
+
+class MsqGroupsParams(_ClampedParams):
+    groups: list[Group] = Field(min_length=1, max_length=10)
+    unanswered: Num = "0"
+
+
+def _group_score(g: Group, selected: set[str], correct: set[str]) -> Fraction:
+    members = set(g.options)
+    chosen, wanted = selected & members, correct & members
+    if g.mode == "all_or_nothing":
+        return parse_number(g.score) if chosen == wanted else parse_number(g.otherwise)
+    return parse_number(g.per_correct) * len(chosen & wanted) - parse_number(g.per_incorrect) * len(chosen - wanted)
+
+
+class MsqGroupsStrategy(MsqStrategy):
+    key = "msq_groups"
+    label = "MSQ - option groups"
+    description = (
+        "Options are split into named groups (for example 'Statements about X' and 'Statements about Y'). "
+        "Each group is scored on its own - all-or-nothing, or per correct option - and the group scores are added, optionally clamped."
+    )
+    Params = MsqGroupsParams
+    defaults = {
+        "groups": [
+            {"name": "Group 1", "options": ["a", "b"], "mode": "all_or_nothing", "score": "2", "otherwise": "0"},
+            {"name": "Group 2", "options": ["c", "d"], "mode": "per_correct", "per_correct": "1", "per_incorrect": "1"},
+        ],
+        "min_score": "0", "max_score": "4", "unanswered": "0",
+    }  # fmt: skip
+
+    def grade_answered(self, facts, p):
+        chosen, correct = set(facts["selected"]), set(facts["correct_ids"])
+        parts = [(g, _group_score(g, chosen, correct)) for g in p.groups]
+        raw = sum((v for _, v in parts), ZERO)
+        score = _clamp(raw, *p.limits())
+        detail = "; ".join(f"{g.name} {signed(v)}" for g, v in parts)
+        return Outcome(score, f"Scored by group - {detail}: {signed(score)}{_tag(score, facts['exact'])}.", raw)
+
+    def summary(self, qtype, p):
+        lo, hi = p.limits()
+        return "Marks are added up from separate parts of the question" + _limit_text(lo, hi)
+
+    def explain(self, qtype, p):
+        lines = ["The options are scored in groups and the group scores are added."]
+        for g in p.groups:
+            opts = ", ".join(g.options)
+            if g.mode == "all_or_nothing":
+                lines.append(
+                    f'  - "{g.name}" ({opts}): {signed(parse_number(g.score))} if exactly the correct options of this group are selected, '
+                    f"otherwise {signed(parse_number(g.otherwise))}."
+                )
+            else:
+                lines.append(
+                    f'  - "{g.name}" ({opts}): {signed(parse_number(g.per_correct))} per correct option selected in this group, '
+                    f"{signed(-parse_number(g.per_incorrect))} per incorrect option selected in it."
+                )
+        lo, hi = p.limits()
+        if lo is not None or hi is not None:
+            lines.append("The total is limited to " + " and ".join(
+                x for x in (f"at least {fmt(lo)}" if lo is not None else "", f"at most {fmt(hi)}" if hi is not None else "") if x
+            ) + ".")
+        lines.append(f"Blank scores {signed(parse_number(p.unanswered))}.")
+        return "\n".join(lines)
+
+    def check(self, p):
+        issues = _limit_issues(p)
+        names: dict[str, int] = {}
+        owner: dict[str, int] = {}
+        for i, g in enumerate(p.groups):
+            key = g.name.strip().casefold()
+            if key in names:
+                issues.append(_issue("duplicate_group_name", f'Group {i + 1} reuses the name of group {names[key] + 1}.', f"params.groups[{i}].name"))
+            names.setdefault(key, i)
+            for j, o in enumerate(g.options):
+                if o in owner and owner[o] != i:
+                    issues.append(_issue("overlapping_groups", f'Option "{o}" is in group {owner[o] + 1} and group {i + 1}; groups must not overlap.', f"params.groups[{i}].options[{j}]"))
+                owner.setdefault(o, i)
+            issues += self._magnitude(g.per_incorrect, f"params.groups[{i}].per_incorrect")
+        return issues
+
+    def check_question(self, ctx, p):
+        ids = option_ids(ctx.definition)
+        issues = [
+            _issue("unknown_option_ref", f'Unknown option "{o}" in group "{g.name}".', f"params.groups[{i}].options[{j}]")
+            for i, g in enumerate(p.groups)
+            for j, o in enumerate(g.options)
+            if o not in ids
+        ]
+        grouped = {o for g in p.groups for o in g.options}
+        loose = [o for o in ids if o not in grouped]
+        if loose:
+            issues.append(_issue("ungrouped_option", f"Option(s) {', '.join(loose)} are in no group and never affect the score.", "params.groups", "warning"))
         return issues + super().check_question(ctx, p)
 
 
@@ -758,6 +1177,19 @@ class ComponentStrategy(Strategy):
             text += f", {signed(-parse_number(p.per_wrong))} per wrong {noun}"
         return f"{text}, {u} unanswered"
 
+    def explain(self, qtype, p):
+        noun = _NOUN.get(qtype, "part")
+        u = signed(parse_number(p.unanswered))
+        if p.mode == "all_or_nothing":
+            return (
+                f"If every {noun} is correct the score is {signed(parse_number(p.full))}; otherwise {signed(parse_number(p.incorrect))}. "
+                f"Blank scores {u}."
+            )
+        text = f"Each correct {noun} adds {signed(parse_number(p.per_component))}."
+        if parse_number(p.per_wrong) > 0:
+            text += f" Each {noun} that was answered but is wrong subtracts {fmt(parse_number(p.per_wrong))}."
+        return text + f" Blank scores {u}."
+
     def check(self, p):
         issues = self._magnitude(p.per_wrong, "params.per_wrong")
         if p.mode == "all_or_nothing":
@@ -784,6 +1216,8 @@ REGISTRY: dict[str, Strategy] = {
         MsqCorrectMinusIncorrectStrategy(),
         MsqCombinationStrategy(),
         MsqRulesStrategy(),
+        MsqThresholdStrategy(),
+        MsqGroupsStrategy(),
         ComponentStrategy(),
     )
 }
@@ -849,6 +1283,18 @@ def marking_summary(qtype: str, strategy: str, params: dict) -> str:
     return strat.summary(qtype, parse_params(strategy, params))
 
 
+def admin_explanation(qtype: str, strategy: str, params: dict) -> str:
+    strat = get_strategy(strategy)
+    return strat.explain(qtype, parse_params(strategy, params))
+
+
+def rule_stats(qtype: str, definition: dict, answer_key: dict, strategy: str, params: dict) -> dict | None:
+    """Precedence statistics ("fires for N of M selections") for rule-like MSQ
+    strategies, or None when the strategy has none / the question is too large to enumerate."""
+    strat, ctx = _context(qtype, definition, answer_key, strategy)
+    return strat.stats(ctx, parse_params(strategy, params))
+
+
 def _jsonable(value: Any) -> Any:
     if isinstance(value, Fraction):
         return fraction_to_str(value)
@@ -888,7 +1334,8 @@ def grade(qtype: str, definition: dict, answer_key: dict, strategy: str, params:
     facts = evaluate_facts(qtype, definition, answer_key, response)
     outcome, classification = grade_facts(strategy, qtype, facts, params)
     _, maximum = score_bounds(qtype, definition, answer_key, strategy, params)
-    details = {"facts": _jsonable(facts), **outcome.extra}
+    public_facts = {k: v for k, v in facts.items() if k != "correct_ids"}  # keep the key out of stored details
+    details = {"facts": _jsonable(public_facts), **outcome.extra}
     if invalid:
         details["invalid_response"] = invalid
     return GradeResult(outcome.score, maximum, classification, outcome.explanation, details)

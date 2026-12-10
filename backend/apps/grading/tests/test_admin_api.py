@@ -45,7 +45,7 @@ def test_write_endpoints_require_admin(student_client):
 
 def test_strategy_catalogue(admin_client):
     data = admin_client.get(BASE + "strategies").json()["strategies"]
-    assert len(data) == 10
+    assert len(data) == 12
     fixed = next(s for s in data if s["key"] == "fixed")
     assert fixed["types"] == ["mcq", "true_false", "numerical", "text"]
     assert fixed["params_schema"]["properties"]["correct"] and fixed["defaults"]["correct"] == "4"
@@ -53,7 +53,7 @@ def test_strategy_catalogue(admin_client):
 
 def test_list_and_get_presets(admin_client):
     presets = admin_client.get(BASE + "presets").json()["presets"]
-    assert len(presets) == 22
+    assert len(presets) == 27
     mcq = next(p for p in presets if p["key"] == "mcq-4-1")
     assert mcq["latest_version"] == 1 and mcq["usage_count"] == 0 and mcq["is_builtin"] is True
     version = mcq["versions"][0]

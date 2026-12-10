@@ -91,6 +91,13 @@ def _summary(strategy: str, params: dict) -> str:
         return ""
 
 
+def _explanation(strategy: str, params: dict) -> str:
+    try:
+        return api.admin_explanation(get_strategy(strategy).types[0], strategy, params)
+    except (GradingConfigError, ValueError):
+        return ""
+
+
 def version_json(v: GradingPresetVersion, usage: dict[int, int]) -> dict:
     return {
         "id": v.pk,
@@ -100,6 +107,7 @@ def version_json(v: GradingPresetVersion, usage: dict[int, int]) -> dict:
         "params": v.params,
         "notes": v.notes,
         "summary": _summary(v.strategy, v.params),
+        "admin_explanation": _explanation(v.strategy, v.params),  # private: staff only
         "created_at": v.created_at.isoformat(),
         "usage_count": usage.get(v.pk, 0),
     }
@@ -257,7 +265,7 @@ class ValidateView(AdminView):
         strategy, params = body.get("strategy"), body.get("params")
         if not isinstance(strategy, str) or strategy not in REGISTRY:
             return Response({"issues": [api.Issue("error", "unknown_strategy", "Unknown strategy.", "strategy").to_dict()],
-                             "bounds": None, "summary": "", "truth_table": None})  # fmt: skip
+                             "bounds": None, "summary": "", "truth_table": None, "admin_explanation": "", "rule_stats": None})  # fmt: skip
         if not isinstance(params, dict):
             raise validation_error('"params" must be an object.', {"field": "params"})
         strat = get_strategy(strategy)
@@ -287,7 +295,8 @@ class ValidateView(AdminView):
                         i = api.Issue("warning", i.code, i.message + " (checked against the sample options a-d.)", i.path)
                     issues.append(i)
 
-        result: dict[str, Any] = {"issues": [i.to_dict() for i in issues], "bounds": None, "summary": "", "truth_table": None}
+        result: dict[str, Any] = {"issues": [i.to_dict() for i in issues], "bounds": None, "summary": "", "truth_table": None,
+                                  "admin_explanation": "", "rule_stats": None}
         if any(i.level == "error" for i in issues):
             return Response(result)
         low, high = api.score_bounds(qtype, definition, answer_key, strategy, params)
@@ -295,7 +304,15 @@ class ValidateView(AdminView):
             "min": fraction_to_str(low), "max": fraction_to_str(high),
             "display_min": display_score(low), "display_max": display_score(high),
         }  # fmt: skip
-        result["summary"] = api.marking_summary(qtype, strategy, params)
+        result["summary"] = api.marking_summary(qtype, strategy, params)  # what students see
+        result["admin_explanation"] = api.admin_explanation(qtype, strategy, params)  # staff only
         if qtype in ("mcq", "msq"):
             result["truth_table"] = api.truth_table(qtype, definition, answer_key, strategy, params)
+        stats = api.rule_stats(qtype, definition, answer_key, strategy, params) if qtype == "msq" else None
+        result["rule_stats"] = stats
+        if stats is not None and stats["default_fires"] == 0 and strategy == "msq_rules":
+            result["issues"].append(api.Issue(
+                "warning", "default_never_used",
+                "The default is never used for this sample: every selection is decided by a rule. "
+                "It remains a safety net for other questions.", "params.default").to_dict())
         return Response(result)

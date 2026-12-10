@@ -4,6 +4,8 @@ import { IssueList, issuesUnder } from '../shared/bits';
 import type { JsonSchema, Params } from '../types';
 import { ENUM_LABELS, FIELD_INFO, isStringish, orderedFields } from './fieldInfo';
 import { CombinationsEditor, WeightsEditor } from './OptionTables';
+import type { RuleStats } from './policyTypes';
+import { GroupsEditor, TiersEditor, type Group, type Tier } from './StrategyEditors';
 import { ActionEditor } from './rules/ActionEditor';
 import { RulesEditor } from './rules/RulesEditor';
 import type { Action } from './rules/ruleModel';
@@ -14,6 +16,8 @@ interface Props {
   onChange: (next: Params) => void;
   optionIds: string[];
   issues: Issue[];
+  /** Precedence statistics of the last validation (rules, tiers, combinations). */
+  stats?: RuleStats | null;
 }
 
 /**
@@ -21,7 +25,7 @@ interface Props {
  * backend is editable immediately. Structured parameters (weights, combinations, rules) have
  * dedicated editors; everything else is a text input, select or checkbox.
  */
-export function ParamsForm({ schema, params, onChange, optionIds, issues }: Props) {
+export function ParamsForm({ schema, params, onChange, optionIds, issues, stats = null }: Props) {
   const fields = orderedFields(schema);
   const required = new Set(schema.required ?? []);
   const hasRules = fields.includes('rules');
@@ -41,6 +45,7 @@ export function ParamsForm({ schema, params, onChange, optionIds, issues }: Prop
             value={params[name]}
             optionIds={optionIds}
             issues={issues}
+            stats={stats}
             onChange={(v) => {
               const next = { ...params };
               if (v === undefined) delete next[name];
@@ -49,7 +54,7 @@ export function ParamsForm({ schema, params, onChange, optionIds, issues }: Prop
             }}
           />
         ))}
-      {hasRules && <RulesEditor params={params} onChange={onChange} optionIds={optionIds} issues={issues} />}
+      {hasRules && <RulesEditor params={params} onChange={onChange} optionIds={optionIds} issues={issues} stats={stats} />}
       <IssueList issues={issues.filter((i) => i.path === 'params' || i.path === '')} />
     </div>
   );
@@ -62,13 +67,14 @@ function ParamField(props: {
   value: unknown;
   optionIds: string[];
   issues: Issue[];
+  stats: RuleStats | null;
   onChange: (v: unknown) => void;
 }) {
-  const { name, schema, required, value, optionIds, issues, onChange } = props;
+  const { name, schema, required, value, optionIds, issues, stats, onChange } = props;
   const id = useId();
   const info = FIELD_INFO[name] ?? { label: schema.title ?? name };
   const own = issuesUnder(issues, `params.${name}`);
-  const structured = name === 'weights' || name === 'combinations' || (name === 'default' && !isStringish(schema));
+  const structured = name === 'weights' || name === 'combinations' || name === 'tiers' || name === 'groups' || (name === 'default' && !isStringish(schema));
 
   const control = (() => {
     if (name === 'weights') {
@@ -76,6 +82,12 @@ function ParamField(props: {
     }
     if (name === 'combinations') {
       return <CombinationsEditor value={(value as { options: string[]; score: string }[]) ?? []} optionIds={optionIds} issues={own} onChange={(c) => onChange(c)} />;
+    }
+    if (name === 'tiers') {
+      return <TiersEditor value={(value as Tier[]) ?? []} issues={own} stats={stats} onChange={(t) => onChange(t)} />;
+    }
+    if (name === 'groups') {
+      return <GroupsEditor value={(value as Group[]) ?? []} optionIds={optionIds} issues={own} onChange={(g) => onChange(g)} />;
     }
     if (structured) {
       return <ActionEditor name={info.label} value={(value as Action) ?? { type: 'score', value: '0' }} onChange={(a) => onChange(a)} />;
@@ -122,7 +134,7 @@ function ParamField(props: {
       {info.hint && <div className="field-hint">{info.hint}</div>}
       {control}
       {/* Weights and combinations show per-row findings inside their tables; only group-level ones belong here. */}
-      <IssueList issues={name === 'weights' || name === 'combinations' ? own.filter((i) => i.path === `params.${name}`) : own} />
+      <IssueList issues={['weights', 'combinations', 'tiers', 'groups'].includes(name) ? own.filter((i) => i.path === `params.${name}`) : own} />
     </div>
   );
 }

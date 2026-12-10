@@ -20,7 +20,7 @@ from itertools import chain, combinations
 from . import response_types
 from .api import Issue
 from .numbers import display_score, fraction_to_str
-from .response_types import msq_facts, option_ids
+from .response_types import msq_facts, option_ids, selection_limits
 from .schema import GradingConfigError
 from .strategies import (
     QuestionContext,
@@ -85,12 +85,17 @@ def validate_question_grading(
     return issues
 
 
-def _row_subsets(qtype: str, ids: list[str], correct: list[str]) -> tuple[bool, list[tuple[str, ...]]]:
+def _row_subsets(
+    qtype: str, ids: list[str], correct: list[str], max_selections: int | None = None
+) -> tuple[bool, list[tuple[str, ...]]]:
     if qtype == "mcq":
         return True, [(), *[(i,) for i in ids]]
     if len(ids) <= TRUTH_TABLE_EXHAUSTIVE_LIMIT:
-        return True, list(chain.from_iterable(combinations(ids, k) for k in range(len(ids) + 1)))
-    return False, representative_subsets(ids, correct)
+        exhaustive, rows = True, list(chain.from_iterable(combinations(ids, k) for k in range(len(ids) + 1)))
+    else:
+        exhaustive, rows = False, representative_subsets(ids, correct)
+    # Selections above max_selections are rejected by the server, so they have no score.
+    return exhaustive, [r for r in rows if max_selections is None or len(r) <= max_selections]
 
 
 def truth_table(qtype: str, definition: dict, answer_key: dict, strategy: str, params: dict) -> dict:
@@ -99,7 +104,8 @@ def truth_table(qtype: str, definition: dict, answer_key: dict, strategy: str, p
     if qtype not in ("mcq", "msq") or qtype not in strat.types:
         raise GradingConfigError("Truth tables are available for mcq/msq questions with a matching strategy.")
     ids = option_ids(definition)
-    exhaustive, subsets = _row_subsets(qtype, ids, list(answer_key.get("correct", [])))
+    lowest, highest = selection_limits(definition) if qtype == "msq" else (None, None)
+    exhaustive, subsets = _row_subsets(qtype, ids, list(answer_key.get("correct", [])), highest)
     rows = []
     for selected in subsets:
         if qtype == "msq":
@@ -111,10 +117,15 @@ def truth_table(qtype: str, definition: dict, answer_key: dict, strategy: str, p
         rows.append(
             {
                 "selected": list(selected),
+                "under_min": bool(selected) and lowest is not None and len(selected) < lowest,
                 "score": fraction_to_str(outcome.score),
                 "display_score": display_score(outcome.score),
                 "classification": classification,
                 "explanation": outcome.explanation,
             }
         )
-    return {"exhaustive": exhaustive, "rows": rows}
+    return {
+        "exhaustive": exhaustive,
+        "selection_limits": {"min": lowest, "max": highest} if qtype == "msq" else None,
+        "rows": rows,
+    }

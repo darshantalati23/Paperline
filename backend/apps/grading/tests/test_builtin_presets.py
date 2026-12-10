@@ -10,6 +10,9 @@ EXPECTED_KEYS = {
     "msq-combination", "msq-rules-example", "numerical-no-penalty", "numerical-penalty", "text-exact",
     "matching-all-or-nothing", "matching-per-pair", "ordering-all-or-nothing", "ordering-per-position",
     "multi-numeric-per-field",
+    # V2 additions
+    "numerical-sigfig-4-0", "numerical-decimals-4-1", "msq-pick-2-correct-minus-incorrect",
+    "msq-threshold-example", "msq-groups-example",
 }  # fmt: skip
 
 

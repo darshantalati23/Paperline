@@ -15,9 +15,15 @@ export const FIELD_INFO: Record<string, { label: string; hint?: string }> = {
   mode: { label: 'Marking mode' },
   min_score: { label: 'Lowest possible score', hint: 'Optional. Scores below this are raised to it.' },
   max_score: { label: 'Highest possible score', hint: 'Optional. Scores above this are lowered to it.' },
-  default: { label: 'Score for any other selection' },
+  default: { label: 'Score for any other selection', hint: 'Used when no listed combination, tier or rule applies.' },
   weights: { label: 'Score for each option', hint: 'The selection scores the sum of its options. Leave a row empty for an option that is not scored.' },
   combinations: { label: 'Scored combinations', hint: 'An exact set of selected options earns the score. Order does not matter.' },
+  tiers: { label: 'Score tiers', hint: 'Score by how many correct options were chosen.' },
+  any_wrong: {
+    label: 'Score if any incorrect option is chosen (optional)',
+    hint: 'When set, choosing even one incorrect option scores this, whatever else was chosen. Leave empty for no such override.',
+  },
+  groups: { label: 'Option groups', hint: 'Split the options into named groups that are scored separately and added together.' },
 };
 
 export const ENUM_LABELS: Record<string, string> = {
@@ -28,7 +34,7 @@ export const ENUM_LABELS: Record<string, string> = {
 /** Display order of generated fields: most important first, optional bounds last. */
 const ORDER = [
   'mode', 'marks', 'correct', 'full', 'per_correct', 'per_component', 'negative_fraction', 'incorrect', 'per_incorrect',
-  'per_wrong', 'weights', 'combinations', 'rules', 'default', 'min_score', 'max_score', 'unanswered',
+  'per_wrong', 'weights', 'combinations', 'tiers', 'groups', 'rules', 'any_wrong', 'default', 'min_score', 'max_score', 'unanswered',
 ];
 
 export function orderedFields(schema: JsonSchema): string[] {

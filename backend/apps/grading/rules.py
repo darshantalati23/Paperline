@@ -372,3 +372,60 @@ def option_refs(cond: Any, path: str) -> list[tuple[str, str]]:
     if isinstance(cond, NotCond):
         return option_refs(cond.condition, f"{path}.condition")
     return []
+
+
+# --- plain-language descriptions (admin only) --------------------------------
+
+_VAR_WORDS = {
+    "correct_selected": "the number of correct options selected",
+    "incorrect_selected": "the number of incorrect options selected",
+    "total_selected": "the number of options selected",
+    "total_correct": "the number of correct options in the key",
+    "total_incorrect": "the number of incorrect options in the key",
+    "total_options": "the number of options",
+    "missed_correct": "the number of correct options left unselected",
+}
+_OP_WORDS = {"==": "equals", "!=": "is not", "<": "is less than", "<=": "is at most", ">": "is more than", ">=": "is at least"}
+_INFIX = {"add": " + ", "sub": " − ", "mul": " × ", "div": " ÷ "}
+
+
+def _plain(value: str) -> str:
+    return value.strip().replace("-", "−")
+
+
+def describe_expr(expr: Any) -> str:
+    if isinstance(expr, ConstExpr):
+        return _plain(expr.const)
+    if isinstance(expr, VarExpr):
+        return _VAR_WORDS[expr.var].replace("the number of ", "#")
+    parts = [describe_expr(a) for a in expr.args]
+    if expr.op in ("min", "max"):
+        return f"{expr.op}({', '.join(parts)})"
+    return "(" + _INFIX[expr.op].join(parts) + ")"
+
+
+def describe_condition(cond: Any) -> str:
+    if isinstance(cond, UnansweredCond):
+        return "nothing is selected"
+    if isinstance(cond, ExactMatchCond):
+        return "the selection is exactly the correct set (or an accepted alternative)"
+    if isinstance(cond, CompareCond):
+        right = _VAR_WORDS[cond.value.var] if isinstance(cond.value, VarRef) else _plain(cond.value)
+        return f"{_VAR_WORDS[cond.var]} {_OP_WORDS[cond.op]} {right}"
+    if isinstance(cond, SelectionEqualsCond):
+        return f"exactly {', '.join(cond.options)} {'is' if len(cond.options) == 1 else 'are'} selected"
+    if isinstance(cond, SelectionIncludesCond):
+        return f"{', '.join(cond.options)} {'is' if len(cond.options) == 1 else 'are all'} selected"
+    if isinstance(cond, SelectionExcludesCond):
+        return f"none of {', '.join(cond.options)} is selected" if len(cond.options) > 1 else f"{cond.options[0]} is not selected"
+    if isinstance(cond, AndCond):
+        return " and ".join(f"({describe_condition(c)})" if isinstance(c, OrCond) else describe_condition(c) for c in cond.conditions)
+    if isinstance(cond, OrCond):
+        return " or ".join(describe_condition(c) for c in cond.conditions)
+    return f"it is not true that {describe_condition(cond.condition)}"
+
+
+def describe_action(action: Any) -> str:
+    if isinstance(action, ScoreAction):
+        return f"score {_plain(action.value)}"
+    return f"score {describe_expr(action.expr)}"

@@ -50,7 +50,7 @@ _NOISE_SEGMENTS = {
     "unanswered", "exact_match", "compare", "selection_equals", "selection_includes",
     "selection_excludes", "and", "or", "not", "score", "expression",
     "expr_const", "expr_var", "expr_op", "value_num", "value_var",
-    "exact", "range", "tolerance",
+    "exact", "range", "tolerance", "significant_figures", "decimal_places",
 }  # fmt: skip
 
 

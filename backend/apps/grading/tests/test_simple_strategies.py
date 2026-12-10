@@ -180,7 +180,7 @@ def test_catalogue_describes_every_strategy():
     catalogue = {c["key"]: c for c in api.strategy_catalogue()}
     assert set(catalogue) == {
         "fixed", "fractional_negative", "msq_exact", "msq_subset_partial", "msq_proportional", "msq_weighted",
-        "msq_correct_minus_incorrect", "msq_combination", "msq_rules", "component",
+        "msq_correct_minus_incorrect", "msq_combination", "msq_rules", "msq_threshold", "msq_groups", "component",
     }  # fmt: skip
     for entry in catalogue.values():
         assert entry["label"] and entry["description"] and entry["types"]

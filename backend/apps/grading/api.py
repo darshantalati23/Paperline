@@ -166,3 +166,30 @@ def truth_table(
     from .validation import truth_table as impl
 
     return impl(qtype, definition, answer_key, strategy, params)
+
+
+def answer_format_hint(answer_key: dict) -> str | None:
+    """Student-safe hint such as "Give your answer to 3 significant figures." derived
+    from a numerical answer key's precision rules; ``None`` if the key sets none."""
+    from .response_types import answer_format_hint as impl
+
+    return impl(answer_key)
+
+
+def admin_explanation(qtype: str, strategy: str, params: dict) -> str:
+    """PRIVATE plain-language description of the complete policy, including
+    answer-dependent parts (weights, combinations, rules, groups). Never show it
+    to students; ``marking_summary`` is the student-safe counterpart."""
+    from .strategies import admin_explanation as impl
+
+    return impl(qtype, strategy, params)
+
+
+def rule_stats(qtype: str, definition: dict, answer_key: dict, strategy: str, params: dict) -> dict | None:
+    """Precedence statistics for rule-like MSQ strategies (``msq_rules``,
+    ``msq_threshold``, ``msq_combination``): per item "matches" (selections whose
+    condition holds) vs "fires" (selections it actually decides, first match wins),
+    plus ``total`` selections and ``default_fires``. ``None`` when not applicable."""
+    from .strategies import rule_stats as impl
+
+    return impl(qtype, definition, answer_key, strategy, params)
