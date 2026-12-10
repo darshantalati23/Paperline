@@ -1,3 +1,7 @@
-"""URL patterns (filled in by the module implementation)."""
+"""Private asset delivery (mounted under /api/assets/)."""
 
-urlpatterns: list = []
+from django.urls import path
+
+from . import views
+
+urlpatterns = [path("<uuid:pk>", views.AssetFileView.as_view())]

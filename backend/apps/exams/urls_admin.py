@@ -1,3 +1,25 @@
-"""URL patterns (filled in by the module implementation)."""
+"""Examination authoring routes (mounted under /api/admin/)."""
 
-urlpatterns: list = []
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    path("exams/templates", views.TemplateListView.as_view()),
+    path("exams", views.ExamListView.as_view()),
+    path("exams/<uuid:pk>", views.ExamDetailView.as_view()),
+    path("exams/<uuid:pk>/duplicate", views.ExamDuplicateView.as_view()),
+    path("exams/<uuid:pk>/tree", views.ExamTreeView.as_view()),
+    path("exams/<uuid:pk>/nodes", views.NodeCreateView.as_view()),
+    path("exams/<uuid:pk>/nodes/<uuid:nid>", views.NodeDetailView.as_view()),
+    path("exams/<uuid:pk>/layout", views.LayoutView.as_view()),
+    path("exams/<uuid:pk>/items", views.ItemAddView.as_view()),
+    path("exams/<uuid:pk>/items/<uuid:iid>", views.ItemDetailView.as_view()),
+    path("exams/<uuid:pk>/questions", views.ExamQuestionCreateView.as_view()),
+    path("exams/<uuid:pk>/summary", views.SummaryView.as_view()),
+    path("exams/<uuid:pk>/publish", views.PublishView.as_view()),
+    path("exams/<uuid:pk>/unpublish", views.UnpublishView.as_view()),
+    path("exams/<uuid:pk>/preview", views.PreviewView.as_view()),
+    path("exams/<uuid:pk>/versions", views.VersionListView.as_view()),
+    path("exams/<uuid:pk>/audit", views.AuditView.as_view()),
+]

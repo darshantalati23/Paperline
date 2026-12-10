@@ -323,9 +323,28 @@ writes also send `X-Attempt-Session: <session_token>`.
   },
   "responses": {"<qkey>": {"payload": null, "marked_for_review": false, "visited": true, "locked": false, "revision": 0}},
   "nav": {"current_question": "qkey", "furthest_index": 0, "finished_sections": ["uuid"],
-          "accessible_question_keys": ["…"]}
+          "accessible_question_keys": ["…"]},
+  "session": {"is_current": true},
+  "integrity": {"tab_switch_limit": 3, "on_exceed": "log", "debounce_ms": 1500, "violation_count": 0}
 }
 ```
+
+Sessions: `POST exams/{id}/start` returns a `session_token` the console keeps
+in `sessionStorage` (per tab). `GET attempts/{id}` reports whether the
+`X-Attempt-Session` header carries the active token; if not, the console
+offers *Take over here* (`POST attempts/{id}/takeover`). Reads never need the
+token; writes always do.
+
+The admin preview (`GET /api/admin/exams/{id}/preview`) returns the same
+shape with `"preview": true` and `attempt.id = "preview"`; the console then
+keeps everything local and never calls attempt endpoints.
+
+Per-attempt ordering (`Attempt.ordering`) has the shape produced by
+`exams.snapshot.default_ordering`: `{"sections": [{"id", "items": [qkey],
+"subsections": [{"id", "items": [qkey]}]}], "options": {qkey: [ids]}}` and
+is rendered with `exams.snapshot.build_paper`. Ordering-type items are always
+presented scrambled. A node with `settings.shuffle = false` keeps its
+questions in authored order even when question shuffling is enabled.
 
 Write rules (`PUT responses/{qkey}`):
 
