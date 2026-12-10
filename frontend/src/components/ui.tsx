@@ -5,7 +5,8 @@
 
 import { useId, type ReactNode, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 
-export function Wordmark({ compact = false }: { compact?: boolean }) {
+/** `compact` hides the name entirely; `collapseOnMobile` hides it only below 640 px. */
+export function Wordmark({ compact = false, collapseOnMobile = false }: { compact?: boolean; collapseOnMobile?: boolean }) {
   // A plain sheet with ruled lines and a folded corner: document-inspired, quiet.
   return (
     <span className="inline-flex items-center gap-2 select-none" aria-label="Paperline">
@@ -14,7 +15,11 @@ export function Wordmark({ compact = false }: { compact?: boolean }) {
         <path d="M11.5 1.5v5h5" fill="none" stroke="currentColor" strokeWidth="1.2" />
         <path d="M4.5 9.5h9M4.5 12.5h9M4.5 15.5h6" stroke="currentColor" strokeWidth="1.1" />
       </svg>
-      {!compact && <span className="text-[15px] font-semibold tracking-[0.01em]">Paperline</span>}
+      {!compact && (
+        <span className={`text-[15px] font-semibold tracking-[0.01em] ${collapseOnMobile ? 'hidden sm:inline' : ''}`}>
+          Paperline
+        </span>
+      )}
     </span>
   );
 }

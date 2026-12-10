@@ -1,10 +1,9 @@
 /** Admin operations: grading presets, imports, live monitor, results and release. */
-import { Placeholder } from '@/components/Placeholder';
-import { createElement } from 'react';
+import './ops.css';
 
-export const PresetListPage = () => createElement(Placeholder, { name: 'Presets' });
-export const PresetEditorPage = () => createElement(Placeholder, { name: 'Preset editor' });
-export const ImportsPage = () => createElement(Placeholder, { name: 'Imports' });
-export const ImportJobPage = () => createElement(Placeholder, { name: 'Import review' });
-export const MonitorPage = () => createElement(Placeholder, { name: 'Monitor' });
-export const ExamResultsPage = () => createElement(Placeholder, { name: 'Results' });
+export { PresetListPage } from './presets/PresetListPage';
+export { PresetEditorPage } from './presets/PresetEditorPage';
+export { ImportsPage } from './imports/ImportsPage';
+export { ImportJobPage } from './imports/ImportJobPage';
+export { MonitorPage } from './monitor/MonitorPage';
+export { ExamResultsPage } from './results/ExamResultsPage';

@@ -12,8 +12,8 @@ function UserMenu() {
   const navigate = useNavigate();
   if (!user) return null;
   return (
-    <div className="ml-auto flex items-center gap-3 text-sm">
-      <span className="hidden sm:inline text-soft" title={user.username}>
+    <div className="ml-auto flex shrink-0 items-center gap-3 text-sm">
+      <span className="hidden md:inline text-soft" title={user.username}>
         {user.display_name}
         {user.role === 'admin' && <span className="text-mute"> · administrator</span>}
       </span>
@@ -36,15 +36,17 @@ export function StudentLayout() {
   return (
     <div className="min-h-screen">
       <nav className="app-nav" aria-label="Main">
-        <NavLink to="/exams" className="text-forest no-underline">
-          <Wordmark />
+        <NavLink to="/exams" className="text-forest no-underline shrink-0">
+          <Wordmark collapseOnMobile />
         </NavLink>
-        <NavLink to="/exams" className="nav-link" end={false}>
-          Examinations
-        </NavLink>
-        <NavLink to="/results" className="nav-link">
-          Results
-        </NavLink>
+        <div className="app-nav-links">
+          <NavLink to="/exams" className="nav-link" end={false}>
+            Examinations
+          </NavLink>
+          <NavLink to="/results" className="nav-link">
+            Results
+          </NavLink>
+        </div>
         <UserMenu />
       </nav>
       <main className="app-main">
@@ -58,22 +60,26 @@ export function StudentLayout() {
 export function AdminLayout() {
   return (
     <div className="min-h-screen flex flex-col">
-      <nav className="app-nav overflow-x-auto" aria-label="Administration">
+      <nav className="app-nav" aria-label="Administration">
         <NavLink to="/admin" className="text-forest no-underline shrink-0" end>
-          <Wordmark />
+          <Wordmark collapseOnMobile />
         </NavLink>
-        <NavLink to="/admin" className="nav-link shrink-0" end>
-          Examinations
-        </NavLink>
-        <NavLink to="/admin/questions" className="nav-link shrink-0">
-          Question bank
-        </NavLink>
-        <NavLink to="/admin/presets" className="nav-link shrink-0">
-          Grading presets
-        </NavLink>
-        <NavLink to="/admin/imports" className="nav-link shrink-0">
-          Imports
-        </NavLink>
+        {/* Links scroll horizontally inside the bar on narrow screens, so the
+            page itself never overflows and Sign out stays reachable. */}
+        <div className="app-nav-links">
+          <NavLink to="/admin" className="nav-link" end>
+            Examinations
+          </NavLink>
+          <NavLink to="/admin/questions" className="nav-link">
+            Question bank
+          </NavLink>
+          <NavLink to="/admin/presets" className="nav-link">
+            Grading presets
+          </NavLink>
+          <NavLink to="/admin/imports" className="nav-link">
+            Imports
+          </NavLink>
+        </div>
         <UserMenu />
       </nav>
       <div className="flex-1 min-h-0">
