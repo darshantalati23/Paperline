@@ -2,12 +2,14 @@
 Administrator API for the question bank, passage groups and image uploads,
 plus the permission-checked asset delivery endpoint used by everyone.
 
-    GET    /api/admin/questions            search & filter (?q=&type=&difficulty=&topic=&preset=&exclude_exam=&archived=)
+    GET    /api/admin/questions            search, filter and sort (see docs/api/authoring.md)
     POST   /api/admin/questions            create
     GET    /api/admin/questions/<id>
     PATCH  /api/admin/questions/<id>       autosave-friendly update (base_revision)
     DELETE /api/admin/questions/<id>       only when not placed in any exam
     POST   /api/admin/questions/<id>/duplicate
+    POST   /api/admin/questions/<id>/verify  {status, note}
+    POST   /api/admin/questions/bulk       {question_ids, action, value, atomic}
     POST   /api/admin/questions/validate   validate an unsaved question (issues, bounds, truth table)
     GET    /api/admin/topics
     GET/POST /api/admin/groups, GET/PATCH/DELETE /api/admin/groups/<id>
@@ -17,8 +19,11 @@ plus the permission-checked asset delivery endpoint used by everyone.
 
 from __future__ import annotations
 
+import uuid
+from datetime import UTC, datetime
+
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import FileResponse
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
@@ -27,12 +32,15 @@ from rest_framework.views import APIView
 
 from apps.attempts.models import Attempt
 from apps.common.errors import ApiError, conflict, not_found, validation_error
+from apps.common.models import audit
 from apps.common.permissions import IsAdminRole
+from apps.exams.models import ExamItem
 from apps.grading import api as grading
 from apps.grading.models import GradingPresetVersion
 
 from .assets import serialize_asset, store_image
-from .models import Asset, Difficulty, PassageGroup, Question, QuestionType
+from . import bulk, verification
+from .models import Asset, Difficulty, PassageGroup, Question, QuestionSource, QuestionType, Verification
 from .services import grading_overview, question_issues, serialize_question
 
 
@@ -118,28 +126,109 @@ def apply_question_input(question: Question, data: dict) -> Question:
     return question
 
 
+SORTS = {
+    "updated": "updated_at",
+    "created": "created_at",
+    "title": "title",
+    "type": "type",
+    "difficulty": "difficulty",
+    "verification": "verification_status",
+    "external_id": "external_id",
+}
+
+
+def _parse_dt(value: str, name: str):
+    from django.utils.dateparse import parse_date, parse_datetime
+
+    parsed = parse_datetime(value)
+    if parsed is None:
+        d = parse_date(value)
+        if d is None:
+            raise validation_error(f"'{name}' must be an ISO 8601 date or datetime.")
+        parsed = datetime.combine(d, datetime.min.time(), tzinfo=UTC)
+    elif parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _flag(params, key: str) -> bool | None:
+    raw = params.get(key)
+    if raw is None or raw == "":
+        return None
+    return str(raw).lower() in ("1", "true", "yes")
+
+
+def filter_questions(qs, params):
+    """Apply the bank's search filters (shared by the list view and tests)."""
+    if params.get("archived") == "only":
+        qs = qs.filter(is_archived=True)
+    elif params.get("archived") != "1":
+        qs = qs.filter(is_archived=False)
+    if term := params.get("q", "").strip():
+        qs = qs.filter(Q(title__icontains=term) | Q(content_md__icontains=term) | Q(external_id__icontains=term))
+    if qtype := params.get("type"):
+        qs = qs.filter(type=qtype)
+    if diff := params.get("difficulty"):
+        qs = qs.filter(difficulty=diff)
+    if topic := params.get("topic"):
+        qs = qs.filter(topics__contains=[topic])
+    if preset := params.get("preset"):
+        qs = qs.filter(preset_version__preset__key=preset)
+    if exclude_exam := params.get("exclude_exam"):
+        qs = qs.exclude(placements__exam_id=exclude_exam)
+    if status_ := params.get("verification"):
+        wanted = [v for v in status_.split(",") if v]
+        bad = [v for v in wanted if v not in Verification.values]
+        if bad:
+            raise validation_error(f"Unknown verification status '{bad[0]}'.")
+        qs = qs.filter(verification_status__in=wanted)
+    if source := params.get("source"):
+        wanted = [v for v in source.split(",") if v]
+        bad = [v for v in wanted if v not in QuestionSource.values]
+        if bad:
+            raise validation_error(f"Unknown source '{bad[0]}'.")
+        qs = qs.filter(source__in=wanted)
+    if (flag := _flag(params, "has_image")) is not None:
+        qs = qs.filter(has_image=flag)
+    if (flag := _flag(params, "has_solution")) is not None:
+        qs = qs.exclude(solution_md="") if flag else qs.filter(solution_md="")
+    if (flag := _flag(params, "in_exam")) is not None:
+        placed = ExamItem.objects.filter(question_id=OuterRef("pk"))
+        qs = qs.annotate(_placed=Exists(placed)).filter(_placed=flag)
+    if group := params.get("group"):
+        if group == "none":
+            qs = qs.filter(group__isnull=True)
+        else:
+            try:
+                qs = qs.filter(group_id=uuid.UUID(group))
+            except ValueError:
+                raise validation_error("'group' must be a passage group id or 'none'.")
+    if prefix := params.get("external_prefix", "").strip():
+        qs = qs.filter(external_id__istartswith=prefix)
+    if after := params.get("updated_after"):
+        qs = qs.filter(updated_at__gte=_parse_dt(after, "updated_after"))
+    if before := params.get("updated_before"):
+        qs = qs.filter(updated_at__lt=_parse_dt(before, "updated_before"))
+    if (flag := _flag(params, "duplicates")) is not None:
+        qs = qs.filter(has_duplicates=flag)
+    return qs
+
+
 class QuestionListView(APIView):
     permission_classes = [IsAdminRole]
 
     def get(self, request):
-        qs = Question.objects.select_related("preset_version__preset").all()
         params = request.query_params
-        if params.get("archived") != "1":
-            qs = qs.filter(is_archived=False)
-        if term := params.get("q", "").strip():
-            qs = qs.filter(
-                Q(title__icontains=term) | Q(content_md__icontains=term) | Q(external_id__icontains=term)
-            )
-        if qtype := params.get("type"):
-            qs = qs.filter(type=qtype)
-        if diff := params.get("difficulty"):
-            qs = qs.filter(difficulty=diff)
-        if topic := params.get("topic"):
-            qs = qs.filter(topics__contains=[topic])
-        if preset := params.get("preset"):
-            qs = qs.filter(preset_version__preset__key=preset)
-        if exclude_exam := params.get("exclude_exam"):
-            qs = qs.exclude(placements__exam_id=exclude_exam)
+        others = Question.objects.filter(content_fingerprint=OuterRef("content_fingerprint")).exclude(pk=OuterRef("pk"))
+        qs = Question.objects.select_related("preset_version__preset", "verified_by").annotate(
+            has_duplicates=Exists(others.exclude(content_fingerprint=""))
+        )
+        qs = filter_questions(qs, params)
+        sort = params.get("sort", "-updated")
+        field = SORTS.get(sort.lstrip("-"))
+        if field is None:
+            raise validation_error(f"Unknown sort '{sort}'.", {"allowed": sorted(SORTS)})
+        qs = qs.order_by(("-" if sort.startswith("-") else "") + field, "-updated_at", "id")
         total = qs.count()
         try:
             limit = max(1, min(int(params.get("limit", 50)), 200))
@@ -162,7 +251,7 @@ class QuestionListView(APIView):
 
 def get_question(pk) -> Question:
     try:
-        return Question.objects.select_related("preset_version__preset", "group").get(pk=pk)
+        return Question.objects.select_related("preset_version__preset", "group", "verified_by").get(pk=pk)
     except (Question.DoesNotExist, ValueError):
         raise not_found("Question not found.")
 
@@ -190,6 +279,8 @@ class QuestionDetailView(APIView):
         apply_question_input(question, ser.validated_data)
         question.revision += 1
         question.save()
+        if question.verification_was_reset:
+            verification.record_reset(question, request.user)
         return Response(serialize_question(get_question(pk)))
 
     @transaction.atomic
@@ -199,6 +290,43 @@ class QuestionDetailView(APIView):
             raise conflict("question_in_use", "Remove the question from every examination draft first, or archive it.")
         question.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class QuestionVerifyView(APIView):
+    """POST questions/<id>/verify {status, note} -> the updated question."""
+
+    permission_classes = [IsAdminRole]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        question = Question.objects.select_for_update(of=("self",)).select_related("preset_version__preset", "group").filter(pk=pk).first()
+        if question is None:
+            raise not_found("Question not found.")
+        data = request.data if isinstance(request.data, dict) else {}
+        status_ = data.get("status")
+        note = data.get("note", "")
+        if status_ not in Verification.values:
+            raise validation_error("status must be unverified, verified or needs_review.")
+        if not isinstance(note, str) or len(note) > 2000:
+            raise validation_error("note must be text of at most 2000 characters.")
+        before = question.verification_status
+        verification.set_verification(question, status_, note.strip(), request.user)
+        audit(request.user, "question.verify", "question", question.id, status=status_, previous=before, note=note.strip()[:200])
+        return Response(serialize_question(get_question(pk)))
+
+
+class QuestionBulkView(APIView):
+    """POST questions/bulk {question_ids, action, value, atomic=true} -> per-item results."""
+
+    permission_classes = [IsAdminRole]
+
+    def post(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        atomic = data.get("atomic", True)
+        if not isinstance(atomic, bool):
+            raise validation_error("'atomic' must be true or false.")
+        result = bulk.run_bulk(data.get("question_ids"), data.get("action"), data.get("value"), request.user, atomic=atomic)
+        return Response(result, status=status.HTTP_200_OK)
 
 
 class QuestionDuplicateView(APIView):
@@ -212,8 +340,17 @@ class QuestionDuplicateView(APIView):
 
 
 def duplicate_question(src: Question, actor, *, title_suffix: str = " (copy)") -> Question:
-    """Create an independent copy of a question (no external id, revision 1)."""
+    """Create an independent copy of a question (no external id, revision 1).
+
+    The copy keeps the original's provenance: copies of imported/AI content stay
+    unverified, copies of hand-written questions are attested by their author.
+    """
+    from .models import QuestionSource, Verification
+
+    imported = src.source != QuestionSource.MANUAL
     return Question.objects.create(
+        source=src.source,
+        verification_status=Verification.UNVERIFIED if imported else Verification.VERIFIED,
         type=src.type,
         title=(src.title + title_suffix).strip() if src.title else "",
         content_md=src.content_md,

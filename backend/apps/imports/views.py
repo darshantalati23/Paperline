@@ -21,7 +21,7 @@ from apps.exams.models import Exam
 
 from . import commit, export, prompt, sample, staging
 from .models import ImportJob, ImportStatus
-from .schemas import json_schemas
+from .schemas import FORMAT_VERSION, SUPPORTED_VERSIONS, json_schemas
 
 MAX_TITLE = 200
 MAX_NOTES = 4000
@@ -43,7 +43,7 @@ class SchemasView(AdminView):
     """GET schemas -> {"exam": {...JSON Schema}, "presets": ..., "section": ..., "commit-request": ...}"""
 
     def get(self, request):
-        return Response({"format_version": "1.0", "schemas": json_schemas()})
+        return Response({"format_version": FORMAT_VERSION, "supported_versions": list(SUPPORTED_VERSIONS), "schemas": json_schemas()})
 
 
 class SpecView(AdminView):
@@ -57,16 +57,38 @@ class SpecView(AdminView):
 
 
 class PromptView(AdminView):
-    """GET prompt?verify_solutions=0|1&exam_title=...&notes=... -> Markdown prompt for an external LLM."""
+    """GET prompt -> Markdown prompt for an external LLM.
+
+    Query: ``mode`` (complete_paper | selected_sections | solve_supplied), ``sections`` (text, selected_sections),
+    ``verify_solutions`` (0|1), ``preserve_diagrams`` (default 1), ``report_issues`` (default 1), ``exam_title``, ``notes``.
+    """
 
     def get(self, request):
         params = request.query_params
-        verify = params.get("verify_solutions", "0").lower() in ("1", "true", "yes")
+
+        def flag(name: str, default: bool) -> bool:
+            raw = params.get(name)
+            return default if raw is None else raw.lower() in ("1", "true", "yes")
+
         title = params.get("exam_title", "")
         notes = params.get("notes", "")
-        if len(title) > MAX_TITLE or len(notes) > MAX_NOTES:
-            raise validation_error(f"exam_title is limited to {MAX_TITLE} and notes to {MAX_NOTES} characters.")
-        text = prompt.build_prompt(verify_solutions=verify, exam_title=title, notes=notes)
+        sections = params.get("sections", "")
+        mode = params.get("mode", "complete_paper")
+        if mode not in prompt.PROMPT_MODES:
+            raise validation_error(f"mode must be one of {', '.join(prompt.PROMPT_MODES)}.")
+        if len(title) > MAX_TITLE or len(notes) > MAX_NOTES or len(sections) > MAX_NOTES:
+            raise validation_error(f"exam_title is limited to {MAX_TITLE} and notes/sections to {MAX_NOTES} characters.")
+        if mode == "selected_sections" and not sections.strip():
+            raise validation_error("List the sections to convert in 'sections' for the selected_sections mode.")
+        text = prompt.build_prompt(
+            mode=mode,
+            sections=sections,
+            verify_solutions=flag("verify_solutions", False),
+            preserve_diagrams=flag("preserve_diagrams", True),
+            report_issues=flag("report_issues", True),
+            exam_title=title,
+            notes=notes,
+        )
         return HttpResponse(text, content_type="text/markdown; charset=utf-8")
 
 
@@ -98,12 +120,12 @@ def _get_job(pk) -> ImportJob:
 
 
 class JobListView(AdminView):
-    """GET jobs[?status=valid|invalid|committed|discarded] (discarded jobs hidden unless asked for)."""
+    """GET jobs[?status=valid|invalid|committed|discarded|expired] (discarded and expired jobs hidden unless asked for)."""
 
     def get(self, request):
         qs = ImportJob.objects.select_related("created_by")
         wanted = request.query_params.get("status")
-        qs = qs.filter(status=wanted) if wanted else qs.exclude(status=ImportStatus.DISCARDED)
+        qs = qs.filter(status=wanted) if wanted else qs.exclude(status__in=[ImportStatus.DISCARDED, ImportStatus.EXPIRED])
         return Response({"results": [staging.serialize_job(j) for j in qs[:100]]})
 
 

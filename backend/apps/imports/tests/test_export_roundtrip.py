@@ -76,7 +76,7 @@ def test_round_trip_equivalence(admin_client):
     # Import the export again as copies (the bank already holds those ids), then export that.
     job = upload(admin_client, first).json()
     ids = [d["question_id"] for d in job["conflicts"]["duplicates"]]
-    assert len(ids) == 13
+    assert len(ids) == 21
     resp = commit(admin_client, job["id"], mode="new_exam", duplicates={i: "copy" for i in ids})
     assert resp.status_code == 201
     second_exam = resp.json()["exam_id"]
@@ -106,7 +106,7 @@ def test_round_trip_with_use_existing_is_identical(admin_client):
     for path in one:
         if not path.endswith("exam.json"):  # the exam id itself is new
             assert one[path] == two[path], path
-    assert Question.objects.count() == 13
+    assert Question.objects.count() == 21
 
 
 def test_round_trip_into_empty_bank(admin_client):

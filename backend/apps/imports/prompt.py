@@ -1,12 +1,16 @@
 """
-The "AI conversion prompt": a self-contained Markdown brief that an admin pastes
-into an external LLM together with their source questions, to obtain a
-Paperline ZIP.
+The "AI conversion prompt" (v2): a self-contained Markdown brief that an admin
+pastes into an external LLM together with their source questions, to obtain a
+Paperline ZIP (format 1.1).
 
 No AI API is called by Paperline. The prompt is generated per request so that
 it always lists the *current* preset library and the *current* JSON Schemas.
-Anything imported from AI-generated content must still be reviewed by an admin
-(the import workspace shows every question, answer key and warning).
+Modes: ``complete_paper`` (convert everything supplied), ``selected_sections``
+(convert only the named sections) and ``solve_supplied`` (the source has
+questions but no answers: the assistant proposes keys and solutions and marks
+them as AI generated). Anything imported from AI-generated content arrives
+*unverified* and must be reviewed by an admin (the import workspace shows every
+question, answer key and warning).
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ EXAMPLE_FILES: dict[str, str] = {
             "answer_key": {"correct": ["b"]},
             "difficulty": "easy",
             "topics": ["current electricity"],
+            "verification_note": "Key copied from the source answer sheet.",
         },
         indent=2,
     ),
@@ -103,9 +108,19 @@ _ANSWER_KEY_TABLE = """\
 | `ordering` | `{"items":[{"id":"i1","content_md":"..."}]}` (list in *any* order) | `{"order":["i3","i1","i2"]}` (correct sequence) |
 | `multi_numerical` | `{"fields":[{"id":"f1","label":"x","unit":"m"}]}` | `{"fields":{"f1":{"accepted":[Rule]}}}` |
 
-`Rule` (numbers are always JSON **strings**): `{"type":"exact","value":"2.5"}`,
-`{"type":"range","min":"2.4","max":"2.6","min_inclusive":true,"max_inclusive":false}`,
-`{"type":"tolerance","value":"9.8","absolute":"0.05"}` or `{"type":"tolerance","value":"9.8","relative":"0.01"}`.
+`Rule` (numbers are always JSON **strings**):
+
+| `type` | Shape | Meaning |
+|---|---|---|
+| `exact` | `{"type":"exact","value":"2.5"}` | equal to the value |
+| `range` | `{"type":"range","min":"2.4","max":"2.6","min_inclusive":true,"max_inclusive":false}` | between the bounds |
+| `tolerance` | `{"type":"tolerance","value":"9.8","absolute":"0.05"}` or `...,"relative":"0.01"}` | within an absolute **or** relative tolerance (exactly one) |
+| `significant_figures` | `{"type":"significant_figures","value":"0.004050","figures":3,"mode":"round"}` | the value rounded to `figures` significant figures *and written with that many* (`mode` `round` = exactly, `at_least` = at least; default `round`) |
+| `decimal_places` | `{"type":"decimal_places","value":"2.675","places":2,"rounding":"half_up","require_exact_places":false}` | the value rounded to `places` decimals (`rounding` `half_up` or `truncate`; `require_exact_places` also demands that many digits are typed) |
+
+Multiple-select (`msq`) definitions may also carry `"min_selections"` and `"max_selections"` (integers, at most the number
+of options) when the source says "select exactly/at most N"; use a preset that fits ("select exactly two" presets exist).
+Only add them when the source states such a rule.
 """
 
 
@@ -147,7 +162,51 @@ def _tree(paths: list[str]) -> str:
     return "\n".join(paths)
 
 
-def build_prompt(*, verify_solutions: bool, exam_title: str = "", notes: str = "") -> str:
+PROMPT_MODES = ("complete_paper", "selected_sections", "solve_supplied")
+
+_MODE_TEXT = {
+    "complete_paper": """\
+## Mode: complete paper
+
+Convert **every** question, passage, instruction and solution that the administrator supplies into one ZIP.
+Keep the source's section structure. If the source has no sections, use a single section named after the exam.""",
+    "selected_sections": """\
+## Mode: selected sections only
+
+Convert **only** the sections listed below, and nothing else - ignore every other part of the source, even if it
+is obviously part of the same paper. Keep the section ids and question ids that the source uses (or, when it has
+none, follow the numbering of the source) so that the result can later be merged with other conversions.
+Sections to convert: {sections}""",
+    "solve_supplied": """\
+## Mode: solve the supplied questions
+
+The source contains questions **without** (complete) answer keys or solutions. For each question:
+
+1. Copy the question text, options and figures exactly as supplied. **Never alter a question.**
+2. Solve it carefully and write the `answer_key` and a step-by-step `solution.md` yourself.
+3. Mark every question whose key or solution *you* produced with `"generated_by": "ai"` and `"source": "ai_import"` in
+   `question.json`, and put a one-line summary of your confidence in `"verification_note"`
+   (for example "Solved by the assistant; checked twice; ambiguity in part (b)").
+4. Leave `verification_status` out (or `"unverified"`): AI answers are *never* verified. Use `"needs_review"` when you
+   are unsure about the interpretation or the answer.
+5. If a question cannot be solved from the information given (missing data, missing figure), do not guess: keep the
+   question out of the ZIP and list it under *Missing information* with the reason.
+6. If the source *does* supply a key or solution for some questions, copy that one and do not mark it as AI generated.""",
+}
+
+
+def build_prompt(
+    *,
+    verify_solutions: bool = False,
+    exam_title: str = "",
+    notes: str = "",
+    mode: str = "complete_paper",
+    sections: str = "",
+    preserve_diagrams: bool = True,
+    report_issues: bool = True,
+) -> str:
+    if mode not in PROMPT_MODES:
+        raise ValueError(f"unknown prompt mode {mode!r}")
     limits = settings.PAPERLINE_LIMITS
     schemas = json_schemas()
     rows = preset_catalogue()
@@ -161,6 +220,31 @@ def build_prompt(*, verify_solutions: bool, exam_title: str = "", notes: str = "
     )
     title_line = f'The exam title is: "{exam_title.strip()}".' if exam_title.strip() else "Use the title found in the source; if none, ask or use a neutral placeholder and list it under *Ambiguities*."
     notes_block = f"\n## Notes from the administrator\n\n{notes.strip()}\n" if notes.strip() else ""
+    mode_block = _MODE_TEXT[mode].format(sections=sections.strip() or "(the administrator will name them in the next message)")
+    diagrams = (
+        """\
+## Diagrams and figures
+
+**Preserve every diagram, graph, circuit, table image and photograph as a separate image file.**
+
+* Store each figure as its own PNG/JPEG/WebP in the `assets/` folder of the question (or passage group) that uses it and
+  reference it with `![short description](assets/<file>)` at the place where it appears in the source.
+* A figure that is part of an option goes into the same `assets/` folder and is referenced from the option's `content_md`.
+* A question that is *only* an image is allowed: `question.md` then contains just the image reference. Give the image a
+  meaningful alt text.
+* Never replace a figure by a verbal description, ASCII art, or a redrawn approximation. If you cannot produce the image
+  file itself, write the reference marker `[FIGURE MISSING]` in the Markdown instead and list the question under
+  *Missing images*.
+* A figure used only in the worked solution goes into the same folder and is referenced from `solution.md`.
+"""
+        if preserve_diagrams
+        else """\
+## Diagrams and figures
+
+The administrator does **not** need images: describe a figure in words only if the source already does. Do not draw or
+invent figures. List every question whose meaning depends on a figure under *Ambiguities*.
+"""
+    )
     verification = (
         """\
 ## Solution verification (requested)
@@ -181,6 +265,41 @@ Do **not** solve or second-guess the questions. Transcribe the supplied answer k
 If a question has no answer key in the source, do not invent one: see *Missing information* below.
 """
     )
+    if mode == "solve_supplied":
+        verification = (
+            """\
+## Solution checking
+
+Where the source supplies an answer key or solution, solve the question independently first, then compare. **Never
+overwrite the supplied key**: keep it in the ZIP and list every disagreement under *Verification findings*.
+"""
+            if verify_solutions
+            else """\
+## Solution checking (NOT requested for supplied keys)
+
+Where the source already supplies a key or solution, copy it unchanged. Your own solving applies only to questions
+that have none.
+"""
+        )
+    reply_items = [
+        "1. The ZIP (or the file blocks).",
+    ]
+    if report_issues:
+        reply_items += [
+            "2. **Ambiguities**: every place where the source was unclear (unreadable text, doubtful numbering, possible typos) and what you did.",
+            "3. **Missing information**: missing answers, solutions, marks, figures. Name the question ids. Also list **missing images** separately.",
+            "4. **Assumptions**: presets chosen, option mapping, section grouping.",
+        ]
+    else:
+        reply_items += ["2. A one-line list of any question you could not convert (id and reason). Nothing else is needed."]
+    n = len(reply_items) + 1
+    reply_items.append(
+        f"{n}. **Verification findings**: disagreements with the supplied answers (see above)."
+        if (verify_solutions or mode == "solve_supplied")
+        else f"{n}. (No verification was requested.)"
+    )
+    reply_items.append(f"{n + 1}. A closing reminder: *This content was machine-converted and must be reviewed by an administrator before use.*")
+    reply_block = "\n".join(reply_items)
 
     return f"""\
 # Task: convert exam questions into a Paperline ZIP (format {FORMAT_VERSION})
@@ -189,24 +308,28 @@ You are a careful data-conversion assistant. The administrator will give you exa
 solutions and images). Convert them into a ZIP archive that the **Paperline** examination portal can import.
 {title_line}
 {notes_block}
+{mode_block}
+
 ## Golden rules
 
 1. **Preserve the source verbatim.** Copy question text, option text and solutions exactly. Do not rewrite,
    shorten, translate, "improve" or re-number. Only change formatting to Markdown + LaTeX.
 2. **Never invent** questions, options, answers, solutions, marks or images. If something is missing or unclear,
    leave the minimum required placeholder out of the ZIP and list it in your reply (see *Missing information*).
+   The one exception is `solve_supplied` mode, where you write keys and solutions yourself and flag them as AI generated.
 3. **Mathematics in LaTeX**: inline `$...$`, display `$$...$$`. Chemistry as `$\\ce{{...}}$` is *not* supported; write
    `$\\mathrm{{H_2O}}$`. Do not use HTML (it is not rendered).
 4. **Images**: only PNG, JPEG or WebP, stored in the `assets/` folder of the question (or passage group) that uses
-   them and referenced as `![description](assets/<file>)`. If the source mentions a figure that you do not have, do
-   **not** draw or fabricate it: write the reference anyway only if the image file is supplied; otherwise list
-   "missing image" in your reply and leave a visible marker `[FIGURE MISSING]` in the Markdown so the admin notices.
+   them and referenced as `![description](assets/<file>)` (see *Diagrams and figures*). If the source mentions a figure
+   that you do not have, do **not** draw or fabricate it: leave a visible marker `[FIGURE MISSING]` in the Markdown so
+   the admin notices.
 5. Every question needs an **answer key** that matches its type, a **grading preset** from the catalogue below, and
    (strongly recommended) a **solution**. Never guess a preset: if the marking scheme is not stated, use the most
    common preset for that type and list the choice under *Assumptions*.
 6. The administrator **must review everything you produce** before it is used for a real examination. Say so at the end.
 
 {verification}
+{diagrams}
 ## Output
 
 * If you can create files: produce **one ZIP file** with exactly the layout below and give it to the administrator.
@@ -261,6 +384,11 @@ Rules:
 * A subsection may hold questions and passage groups; a section may hold subsections, questions and passage groups
   (direct questions are shown before its subsections). Nothing nests deeper.
 * In JSON, the optional keys may be omitted. Unknown keys are rejected.
+* Format {FORMAT_VERSION} adds optional keys that you normally do **not** set: `variant_key` and `pin_position` (question pools),
+  `policies` in `section.json`/`subsection.json` (shuffle, navigation, response limits, pools) and the optional exam
+  `policies`. Use them only when the administrator's notes ask for them. The keys you *may* set on a question are
+  `"generated_by": "ai"` and `"source": "ai_import"` (for content you wrote), `"verification_note"` (short text) and
+  `"verification_status"` (`unverified` or `needs_review` only - **never `verified`**: only a human can verify).
 * Assets are referenced relative to the folder that contains `assets/`, e.g. `![Circuit](assets/circuit.png)`.
   Option texts inside `question.json` may also contain such references.
 
@@ -318,12 +446,7 @@ File contents:
 
 ## Your reply must contain
 
-1. The ZIP (or the file blocks).
-2. **Ambiguities**: every place where the source was unclear and what you did.
-3. **Missing information**: missing answers, solutions, marks, figures, unreadable text. Question ids.
-4. **Assumptions**: presets chosen, option mapping, section grouping.
-{"5. **Verification findings**: disagreements with the supplied answers (see above)." if verify_solutions else "5. (No verification was requested.)"}
-6. A closing reminder: *This content was machine-converted and must be reviewed by an administrator before use.*
+{reply_block}
 
 Now wait for the administrator's questions and files.
 """

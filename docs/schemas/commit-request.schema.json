@@ -1,6 +1,48 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "IncludeSpec": {
+      "additionalProperties": false,
+      "description": "Selective import: only these questions (or everything inside these sections) are imported.\n\nGive exactly one of ``question_ids`` / ``section_ids`` (a section id selects its subsections too;\na subsection id selects only that subsection).",
+      "properties": {
+        "question_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
+                "type": "string"
+              },
+              "maxItems": 20000,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Ids"
+        },
+        "section_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
+                "type": "string"
+              },
+              "maxItems": 2000,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Ids"
+        }
+      },
+      "title": "IncludeSpec",
+      "type": "object"
+    },
     "NodeDecision": {
       "additionalProperties": false,
       "description": "What to do with an archive section / subsection when merging.\n\n``create``   - create it as a new section (or subsection under the mapped parent);\n``existing`` - place its questions in the existing node ``node_id`` of the target exam;\n``skip``     - do not import it or anything inside it.",
@@ -136,6 +178,24 @@
       "description": "For each archive question id that already exists in the bank (same external_id).",
       "title": "Duplicates",
       "type": "object"
+    },
+    "include": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/IncludeSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Selective import (default: everything). Unselected questions are not imported."
+    },
+    "trust_verification": {
+      "default": false,
+      "description": "Honour 'verification_status: verified' in non-AI archives (default: everything imports as unverified).",
+      "title": "Trust Verification",
+      "type": "boolean"
     },
     "nodes": {
       "additionalProperties": {

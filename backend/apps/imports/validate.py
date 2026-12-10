@@ -43,6 +43,7 @@ from .mdrefs import image_targets, walk_strings
 from .schemas import (
     FORMAT_NAME,
     FORMAT_VERSION,
+    NODE_POLICY_KEYS,
     ExamFile,
     GroupFile,
     PresetsFile,
@@ -50,6 +51,7 @@ from .schemas import (
     SectionFile,
     SubsectionFile,
 )
+from .versioning import check_version, is_legacy, migrate_document
 
 ROOT_FILES = {"exam.json", "presets.json", "instructions.md"}
 FOLDER_FILES = {
@@ -161,6 +163,8 @@ class _Validator:
         self.presets: dict[str, dict] = {}  # ref -> entry (+ "source")
         self.preset_cache: dict[str, dict | None] = {}
         self.used_presets: set[str] = set()
+        self.src_version = FORMAT_VERSION  # version declared by exam.json (documents are migrated from it)
+        self.fatal = False
 
     # -- reporting ----------------------------------------------------------------------
     def err(self, path: str, code: str, message: str, qid: str | None = None, field_: str | None = None) -> None:
@@ -170,8 +174,7 @@ class _Validator:
         self.warnings.append(Finding(path, code, message, qid, field_))
 
     # -- parsing helpers ------------------------------------------------------------------
-    def load(self, path: str, model: type[BaseModel], qid: str | None = None) -> BaseModel | None:
-        """Parse a JSON file with a pydantic model; report problems against ``path``."""
+    def parse_json(self, path: str, qid: str | None = None) -> dict | None:
         text = self.c.texts.get(path)
         if text is None:
             return None
@@ -184,6 +187,18 @@ class _Validator:
         if not isinstance(raw, dict):
             self.err(path, "invalid_json", "The file must contain a JSON object.", qid)
             return None
+        return raw
+
+    def load(self, path: str, model: type[BaseModel], qid: str | None = None, kind: str = "") -> BaseModel | None:
+        """Parse a JSON file with a pydantic model; report problems against ``path``.
+
+        Documents of an older format version are migrated to the current one first (``versioning.py``).
+        """
+        raw = self.parse_json(path, qid)
+        if raw is None:
+            return None
+        if kind:
+            raw = migrate_document(kind, raw, self.src_version)
         try:
             return model.model_validate(raw)
         except ValidationError as exc:
@@ -201,6 +216,8 @@ class _Validator:
     def run(self) -> ValidationResult:
         self._build_folders()
         exam = self._load_exam()
+        if self.fatal:  # unreadable format version: everything else would only produce noise
+            return ValidationResult(manifest={}, errors=self.errors, warnings=self.warnings, summary={}, format_version=self.src_version)
         presets_file = self._load_presets()
         self._index_presets(presets_file)
 
@@ -219,14 +236,14 @@ class _Validator:
         # Process folders shallow-first so parents exist when children attach.
         for folder in sorted(self.folders.values(), key=lambda f: (f.path.count("/"), f.path)):
             if folder.kind == "section":
-                model = self.load(f"{folder.path}/section.json", SectionFile)
+                model = self.load(f"{folder.path}/section.json", SectionFile, kind="section")
                 if model is None:
                     continue
                 folder.model = model
                 register("section", model.id, folder.path)
                 sections[folder.path] = self._node(folder, model, "section")
             elif folder.kind == "subsection":
-                model = self.load(f"{folder.path}/subsection.json", SubsectionFile)
+                model = self.load(f"{folder.path}/subsection.json", SubsectionFile, kind="subsection")
                 if model is None:
                     continue
                 folder.model = model
@@ -251,7 +268,7 @@ class _Validator:
                 groups[folder.path] = group
             elif folder.kind == "question":
                 qpath = f"{folder.path}/question.json"
-                model = self.load(qpath, QuestionFile)
+                model = self.load(qpath, QuestionFile, kind="question")
                 if model is None:
                     continue
                 folder.model = model
@@ -271,6 +288,7 @@ class _Validator:
                 questions[model.id] = question
 
         self._check_orders(sections, subsections, groups)
+        self._check_policies(sections, subsections, groups, questions)
         self._check_empty(sections, subsections, groups)
         self._check_presets_usage()
         exam_dict, instructions = self._exam_document(exam, sections)
@@ -281,7 +299,7 @@ class _Validator:
             errors=self.errors,
             warnings=self.warnings,
             summary=summary,
-            format_version=exam.format_version if exam else "",
+            format_version=self.src_version if exam else "",
         )
 
     # -- layout ----------------------------------------------------------------------------
@@ -349,16 +367,31 @@ class _Validator:
         if "exam.json" not in self.c.texts:
             self.err("exam.json", "missing_file", "exam.json is required at the root of the archive.")
             return None
-        exam = self.load("exam.json", ExamFile)
+        raw = self.parse_json("exam.json")
+        if raw is None:
+            return None
+        declared = raw.get("format_version")
+        problem = check_version(declared)
+        if problem is not None:
+            self.err("exam.json", problem[0], problem[1], field_="format_version")
+            self.fatal = True
+            self.src_version = str(declared)[:16]
+            return None
+        self.src_version = declared
+        exam = self.load("exam.json", ExamFile, kind="exam")
         if exam is None:
             return None
-        if exam.format != FORMAT_NAME:
+        if raw.get("format") != FORMAT_NAME:
             self.err("exam.json", "unsupported_format", f"format must be '{FORMAT_NAME}'.", field_="format")
-        major = exam.format_version.split(".")[0]
-        if major != FORMAT_VERSION.split(".")[0]:
-            self.err("exam.json", "unsupported_version", f"format_version {exam.format_version} is not supported (supported: {FORMAT_VERSION}).", field_="format_version")
-        elif exam.format_version != FORMAT_VERSION:
-            self.warn("exam.json", "newer_minor_version", f"format_version {exam.format_version} is newer than {FORMAT_VERSION}; unknown features may be ignored.")
+        if is_legacy(declared):
+            self.warn(
+                "exam.json",
+                "migrated_from_older_version",
+                f"format_version {declared} was converted to {FORMAT_VERSION} while reading; the archive itself is unchanged.",
+                field_="format_version",
+            )
+        elif declared != FORMAT_VERSION:
+            self.warn("exam.json", "newer_minor_version", f"format_version {declared} is newer than {FORMAT_VERSION}; unknown features may be ignored.")
         return exam
 
     def _load_presets(self) -> PresetsFile | None:
@@ -433,6 +466,7 @@ class _Validator:
             "title": model.title,
             "order": model.order,
             "settings": dict(model.settings),
+            "policies": self._node_policies(folder, model),
             "instructions_md": self._instructions(folder),
             "entries": [],
         }
@@ -440,6 +474,21 @@ class _Validator:
             node["duration_seconds"] = round(model.duration_minutes * 60) if model.duration_minutes else None
             node["subsections"] = []
         return node
+
+    def _node_policies(self, folder: _Folder, model: SectionFile | SubsectionFile) -> dict:
+        """The node's ``policies`` object (explicitly given keys only), checked like the exam builder does."""
+        if model.policies is None:
+            return {}
+        given = {k: v for k, v in model.policies.model_dump(mode="json", exclude_none=True).items() if k in NODE_POLICY_KEYS}
+        try:
+            from apps.exams.policies import normalise_node_policies
+
+            normalise_node_policies(given)
+        except ImportError:
+            pass
+        except Exception as exc:
+            self.err(f"{folder.path}/{'section' if isinstance(model, SectionFile) else 'subsection'}.json", "invalid_policies", f"policies: {str(exc)[:200]}", field_="policies")
+        return given
 
     def _group(self, folder: _Folder, model: GroupFile) -> dict:
         self._prefix_check(folder, model.order)
@@ -511,6 +560,8 @@ class _Validator:
             for issue in self._structure_issues(model, content):
                 self._grading_issue(folder, qid, issue, bool(sol_member))
 
+        if (model.generated_by == "ai" or model.source == "ai_import") and model.verification_status == "verified":
+            self.warn(qjson, "ai_verified_ignored", "AI generated content cannot be imported as verified; it will be unverified.", qid, "verification_status")
         files, content_refs, solution_refs = self._resolve_images(
             folder, {"question.md": content, "question.json": model.definition}, solution, qid
         )
@@ -533,6 +584,11 @@ class _Validator:
             "estimated_time_seconds": model.estimated_time_seconds,
             "shuffle_options": model.shuffle_options,
             "pin_position": model.pin_position,
+            "variant_key": model.variant_key,
+            "source": model.source,
+            "generated_by": model.generated_by,
+            "verification_status": model.verification_status,
+            "verification_note": model.verification_note,
             "group_id": None,
             "container_id": None,
             "asset_files": files,
@@ -621,6 +677,45 @@ class _Validator:
             unique("questions and passage groups of one folder", [(e["order"], e["path"]) for e in container["entries"]])
         for group in groups.values():
             unique("questions of a passage group", [(e["order"], e["path"]) for e in group["question_entries"]])
+
+    def _check_policies(self, sections: dict, subsections: dict, groups: dict, questions: dict) -> None:
+        """Consistency of node policies and variant keys (warnings: the exam builder re-checks at publication)."""
+        group_members = {g["id"]: g["question_entries"] for g in groups.values()}
+
+        def count(node: dict) -> int:
+            n = 0
+            for entry in node["entries"]:
+                n += len(group_members.get(entry["id"], [])) if entry["kind"] == "group" else 1
+            return n
+
+        pooled: set[str] = set()
+        for section in sections.values():
+            nodes = [section, *section["subsections"]]
+            total = sum(count(n) for n in nodes)
+            for node in nodes:
+                policies = node.get("policies") or {}
+                size = total if node is section else count(node)
+                pool = policies.get("pool")
+                if pool:
+                    pooled.add(node["id"])
+                    if pool["draw"] > size:
+                        self.warn(node["path"], "pool_draw_exceeds_questions", f"pool.draw is {pool['draw']} but the node has only {size} question(s).", field_="policies.pool.draw")
+                limit = policies.get("response_limit")
+                if limit and limit["count"] > size:
+                    self.warn(node["path"], "response_limit_exceeds_questions", f"response_limit.count is {limit['count']} but the node has only {size} question(s).", field_="policies.response_limit.count")
+        by_container: dict[str, dict[str, list[str]]] = {}
+        for qid, q in questions.items():
+            if q.get("variant_key"):
+                by_container.setdefault(q.get("container_id") or "", {}).setdefault(q["variant_key"], []).append(qid)
+        sections_of = {n["id"]: s["id"] for s in sections.values() for n in [s, *s["subsections"]]}
+        pooled_sections = {sections_of[n] for n in pooled if n in sections_of}
+        for container, keys in by_container.items():
+            if container not in pooled and sections_of.get(container) not in pooled_sections:
+                for key, members in keys.items():
+                    self.warn("", "variant_without_pool", f"variant_key '{key}' is used but its section has no pool policy; variants only take effect in a pool.", members[0], "variant_key")
+            for key, members in keys.items():
+                if len(members) == 1:
+                    self.warn("", "single_variant", f"variant_key '{key}' is used by only one question, so it has no alternatives.", members[0], "variant_key")
 
     def _check_empty(self, sections: dict, subsections: dict, groups: dict) -> None:
         for group in groups.values():
@@ -718,6 +813,7 @@ class _Validator:
         ]
         return {
             "format_version": FORMAT_VERSION,
+            "source_format_version": self.src_version,
             "exam": exam,
             "instructions_md": instructions,
             "presets": presets,

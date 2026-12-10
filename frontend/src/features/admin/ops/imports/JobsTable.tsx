@@ -6,11 +6,12 @@ import { importApi } from '../client';
 import { formatBytes } from '../shared/bits';
 import type { JobStatus } from '../types';
 
-export const STATUS_TAG: Record<JobStatus, { label: string; cls: string }> = {
+export const STATUS_TAG: Record<JobStatus | 'expired', { label: string; cls: string }> = {
   valid: { label: 'Valid', cls: 'tag-success' },
   invalid: { label: 'Invalid', cls: 'tag-danger' },
   committed: { label: 'Committed', cls: 'tag-forest' },
   discarded: { label: 'Discarded', cls: '' },
+  expired: { label: 'Expired', cls: '' },
 };
 
 export function JobsTable() {

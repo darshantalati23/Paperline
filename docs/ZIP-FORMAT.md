@@ -457,3 +457,41 @@ questions are reused).
 * `format_version` is `MAJOR.MINOR`. Minor versions only add optional fields; a reader of 1.0 accepts
   `1.x` with a warning. A new major version may change anything and is rejected by older readers.
 * Version 1.0 is the first release.
+
+
+## 13. Format 1.1 (current)
+
+Format 1.1 is backward compatible: it only **adds optional keys**. Archives that declare `"format_version": "1.0"` are
+read by converting every JSON document to 1.1 in memory (the file is never modified) and produce the warning
+`migrated_from_older_version`. The only rewrite: section/subsection `settings: {"questions": false}` becomes
+`policies: {"shuffle": false}`. A **major** version other than 1 is rejected with `unsupported_version` (and nothing else is
+reported); a newer **minor** (`1.2`) is accepted with a warning, unknown fields still being errors.
+
+New optional keys:
+
+| File | Key | Meaning |
+|---|---|---|
+| `exam.json` | `policies.*` | all exam policy keys of docs/V2-CONTRACTS.md section 2 (attempts, sections, warnings, question timer, section choice, integrity) |
+| `section.json`, `subsection.json` | `policies` | node policies: `shuffle`, `navigation` (`free`/`sequential`/`forward_only`), `read_only_revisit`, `question_timer_seconds`, `response_limit {count, mode: limit/best_of}`, `pool {draw}`. Stored in `SectionNode.settings`. |
+| `question.json` | `variant_key` | questions of one pool sharing a key are alternatives (max 64 characters); stored on the placement |
+| | `pin_position` | already 1.0; in a pool a pinned question is always delivered |
+| | `source` | `manual` / `import` / `ai_import` (provenance) |
+| | `generated_by` | `"ai"` when an AI wrote the key or solution; imports record `source = ai_import` |
+| | `verification_status`, `verification_note` | `unverified` / `verified` / `needs_review` and a short note |
+
+Import rules: questions always arrive `unverified` (or `needs_review` when declared). `verified` is honoured only when the
+administrator sets `trust_verification` in the commit request, and never for AI generated questions (warning
+`ai_verified_ignored`). `definition`, `answer_key` and preset `params` are open objects here; grading.api validates them, so
+new rule types (`significant_figures`, `decimal_places`, MSQ `min_selections`/`max_selections`) need no schema change.
+Validation warnings added: `pool_draw_exceeds_questions`, `response_limit_exceeds_questions`, `variant_without_pool`,
+`single_variant`, `image_only_without_alt`.
+
+Export writes 1.1 with node policies, variant keys, pins, verification state, presets, groups, images and instructions.
+
+### Tooling
+
+* `tools/paperline_zip_validator.py <zip> [--json] [--schemas docs/schemas]`: standalone (stdlib; uses `jsonschema` if installed)
+  structural validator: archive safety, layout, JSON schemas, references, ids/orders, policies. It does **not** validate grading
+  semantics (answer key vs. definition, preset fit, numeric rules) and cannot see the preset library.
+* `manage.py validate_paper_zip <zip> [--json]`: the full server validation without creating a job.
+* Selective import: `include: {"question_ids": [...]}` or `{"section_ids": [...]}` in the commit request.

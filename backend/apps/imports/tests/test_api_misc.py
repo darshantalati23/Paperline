@@ -58,12 +58,16 @@ def test_job_list_detail_and_discard(admin_client, settings):
     assert body["tree"]["sections"][0]["title"] == "Physics"
     assert "answer_key" not in json.dumps(body["tree"])  # the workspace tree never carries keys
     listed = admin_client.get(f"{BASE}/jobs").json()["results"]
-    assert [j["id"] for j in listed] == [body["id"]] and listed[0]["summary"]["questions"] == 13
-    staging = settings.IMPORT_STAGING_ROOT / body["id"]
-    assert staging.is_dir() and any(staging.iterdir())
+    assert [j["id"] for j in listed] == [body["id"]] and listed[0]["summary"]["questions"] == 21
+    from apps.imports import stagestore
+    from apps.imports.models import ImportJob
+
+    prefix = ImportJob.objects.get(pk=body["id"]).staging_dir
+    assert prefix.startswith("jobs/") and body["id"] not in prefix  # unguessable, not derived from the job id
+    assert stagestore.list_objects(prefix)
 
     assert admin_client.delete(f"{BASE}/jobs/{body['id']}").status_code == 204
-    assert not staging.exists()
+    assert stagestore.list_objects(prefix) == []
     assert admin_client.get(f"{BASE}/jobs").json()["results"] == []
     detail = admin_client.get(f"{BASE}/jobs/{body['id']}").json()
     assert detail["status"] == "discarded" and detail["tree"] is None

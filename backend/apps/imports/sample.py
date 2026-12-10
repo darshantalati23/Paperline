@@ -1,11 +1,13 @@
 """
 Builder for the sample ZIP (``GET sample.zip`` and ``manage.py build_sample_zip``).
 
-The sample is original content written for Paperline, and doubles as the
-reference for the format: it uses every question type, a passage group, a
-subsection and questions directly under a section, an image-only question, a
-solution image, JEE-style partial marking and one custom preset shipped in
-``presets.json``. Images are drawn with Pillow at build time, so the
+The sample (format 1.1) is original content written for Paperline, and doubles
+as the reference for the format: it uses every question type, a passage group,
+a subsection and questions directly under a section, an image-only question, a
+solution image, JEE-style partial marking, one custom preset shipped in
+``presets.json``, a question *pool* with a pinned question and interchangeable
+variants (``variant_key``), an optional / response-limited section, and
+verification metadata (``verification_status``, ``source``, ``generated_by``). Images are drawn with Pillow at build time, so the
 repository stores no binary fixtures.
 """
 
@@ -232,6 +234,7 @@ def build_sample_files() -> dict[str, bytes | str]:
             1, "phys-mcq-energy", "mcq", "mcq-4-1@1",
             _options("$\\sqrt{gh}$", "$\\sqrt{2gh}$", "$2gh$", "$\\sqrt{gh/2}$"), {"correct": ["b"]},
             title="Speed of a falling ball", difficulty="easy", topics=["energy"],
+            source="import", verification_status="verified",
         ),
         "A ball of mass $m$ is dropped from rest at height $h$. Neglecting air resistance, its speed just before it hits the ground is:",
         "By conservation of energy $mgh = \\tfrac12 mv^2$, so $v = \\sqrt{2gh}$.",
@@ -400,6 +403,91 @@ def build_sample_files() -> dict[str, bytes | str]:
         "Arrange the numbers in **increasing** order.",
         "$\\tfrac12 = 0.5 < \\sqrt2 \\approx 1.414 < \\tfrac{\\pi}{2} \\approx 1.571 < 2$.",
     )
+    # -- section 3: a question pool (format 1.1: node policies, variant keys, pinned question) ----------------------------
+    pool = "03-pool"
+    put(
+        f"{pool}/section.json",
+        _dump({"id": "pool", "title": "Pool: 3 of 5 questions", "order": 3, "policies": {"shuffle": True, "pool": {"draw": 3}}}),
+    )
+    put(f"{pool}/instructions.md", "Each student receives **three** of the five questions below. The first is always included.\n")
+    mcq = "mcq-4-1@1"
+    put_question(
+        f"{pool}/001-always-included",
+        _question(
+            1, "pool-always", "mcq", mcq, _options("90", "180", "270", "360"), {"correct": ["b"]},
+            title="Always delivered (pinned)", topics=["geometry"], pin_position=True,
+        ),
+        "The interior angles of a triangle add up to how many degrees?",
+        "The angle sum of a triangle in Euclidean geometry is $180^\\circ$.",
+    )
+    for n, (qid, txt, opts, ans) in enumerate(
+        [
+            ("pool-var-a1", "What is $7 \\times 8$?", ("54", "56", "58", "64"), "b"),
+            ("pool-var-a2", "What is $6 \\times 9$?", ("52", "54", "56", "63"), "b"),
+        ],
+        start=2,
+    ):
+        put_question(
+            f"{pool}/{n:03d}-multiplication-{n - 1}",
+            _question(
+                n, qid, "mcq", mcq, _options(*opts), {"correct": [ans]},
+                title=f"Multiplication variant {n - 1}", topics=["arithmetic"], variant_key="pool-multiplication",
+            ),
+            txt,
+            "Multiply and compare with the options.",
+        )
+    put_question(
+        f"{pool}/004-prime",
+        _question(
+            4, "pool-prime", "mcq", mcq, _options("21", "27", "29", "33"), {"correct": ["c"]},
+            title="Which number is prime?", topics=["number theory"],
+            generated_by="ai", source="ai_import", verification_status="needs_review",
+            verification_note="Converted by an AI assistant from a photographed worksheet; the key has not been checked by a teacher.",
+        ),
+        "Which of the following numbers is prime?",
+        "$29$ has no divisors other than $1$ and $29$; $21 = 3 \\cdot 7$, $27 = 3^3$, $33 = 3 \\cdot 11$.",
+    )
+    put_question(
+        f"{pool}/005-square-root",
+        _question(
+            5, "pool-sqrt", "mcq", mcq, _options("$\\sqrt{2}$", "$2$", "$4$", "$8$"), {"correct": ["b"]},
+            title="Square root of four", topics=["arithmetic"],
+        ),
+        "What is the positive square root of $4$?",
+        "$2^2 = 4$.",
+    )
+
+    # -- section 4: optional questions (attempt any two) -------------------------------------------------------------------
+    opt = "04-optional"
+    put(
+        f"{opt}/section.json",
+        _dump(
+            {
+                "id": "optional",
+                "title": "Optional: attempt any two",
+                "order": 4,
+                "policies": {"response_limit": {"count": 2, "mode": "limit"}, "navigation": "free", "question_timer_seconds": 120},
+            }
+        ),
+    )
+    put(f"{opt}/instructions.md", "Answer **at most two** of the three questions. A third answer is not accepted.\n")
+    for n, (qid, text_, value) in enumerate(
+        [
+            ("opt-1", "Evaluate $3 + 4$.", "7"),
+            ("opt-2", "Evaluate $10 - 6$.", "4"),
+            ("opt-3", "Evaluate $2 \\times 5$.", "10"),
+        ],
+        start=1,
+    ):
+        put_question(
+            f"{opt}/{n:03d}-arithmetic-{n}",
+            _question(
+                n, qid, "numerical", "numerical-no-penalty@1", {"integer_only": True},
+                {"accepted": [{"type": "exact", "value": value}]}, title=f"Optional question {n}", topics=["arithmetic"],
+            ),
+            text_,
+            f"The result is ${value}$.",
+        )
     return files
 
 

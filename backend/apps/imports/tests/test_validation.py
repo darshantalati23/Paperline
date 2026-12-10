@@ -207,7 +207,7 @@ def test_preset_defined_in_archive_is_validated(admin_client):
 
 def test_summary_counts(admin_client):
     summary = run(admin_client, sample_files())["summary"]
-    assert summary["questions"] == 13 and summary["groups"] == 1
-    assert summary["sections"] == 2 and summary["subsections"] == 4
+    assert summary["questions"] == 21 and summary["groups"] == 1
+    assert summary["sections"] == 4 and summary["subsections"] == 4
     assert set(summary["by_type"]) == {"mcq", "msq", "true_false", "numerical", "text", "matching", "ordering", "multi_numerical"}
     assert summary["presets_new"] == 1 and summary["presets_conflicting"] == 0

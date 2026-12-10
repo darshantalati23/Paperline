@@ -202,4 +202,4 @@ def test_invalid_job_keeps_no_staging_files(admin_client, settings):
     files["notes.txt"] = "x"
     invalid(admin_client, files)
     root = settings.IMPORT_STAGING_ROOT
-    assert not root.exists() or not any(root.iterdir())
+    assert not root.exists() or not any(p.is_file() or p.name != "jobs" for p in root.rglob("*"))  # no staged files or job folders left

@@ -36,14 +36,14 @@ def test_sample_imports_into_a_clean_draft(admin_client):
     exam = Exam.objects.get(pk=result["exam_id"])
     assert exam.status == ExamStatus.DRAFT and exam.published_version_id is None
     assert exam.title == "Paperline sample examination"
-    assert result["counts"]["questions_created"] == 13
+    assert result["counts"]["questions_created"] == 21
     assert result["counts"]["groups_created"] == 1
     assert result["counts"]["presets_created"] == 1
     assert result["counts"]["assets_stored"] == 4
-    assert result["counts"]["sections_created"] == 2 and result["counts"]["subsections_created"] == 4
+    assert result["counts"]["sections_created"] == 4 and result["counts"]["subsections_created"] == 4
     report = exam_services.paper_report(exam)
     assert report["error_count"] == 0, report["issues"]
-    assert report["totals"]["questions"] == 13
+    assert report["totals"]["questions"] == 21
     assert result["paper"]["error_count"] == 0
 
 
@@ -64,8 +64,8 @@ def test_imported_content_is_faithful(admin_client):
     assert not preset.is_builtin and preset.versions.get().params["correct"] == "3"
     # Section tree and timing.
     sections = list(exam.nodes.filter(parent__isnull=True).order_by("order"))
-    assert [s.title for s in sections] == ["Physics", "Mathematics"]
-    assert [s.external_id for s in sections] == ["physics", "maths"]
+    assert [s.title for s in sections] == ["Physics", "Mathematics", "Pool: 3 of 5 questions", "Optional: attempt any two"]
+    assert [s.external_id for s in sections] == ["physics", "maths", "pool", "optional"]
     assert exam.timing_mode == "window" and exam.duration_seconds == 7200 and exam.opens_at is not None
     assert exam.policies["shuffle"]["options"] is True and exam.policies["calculator"] == "scientific"
     direct = ExamItem.objects.filter(node=sections[0]).get()
@@ -127,12 +127,12 @@ def test_atomicity_nothing_is_created_when_a_commit_fails(admin_client):
 def test_duplicates_must_be_resolved(admin_client):
     new_exam(admin_client)
     job = job_for(admin_client)
-    assert len(job["conflicts"]["duplicates"]) == 13
+    assert len(job["conflicts"]["duplicates"]) == 21
     assert [p["status"] for p in job["conflicts"]["presets"]] == ["identical"]
     resp = commit(admin_client, job["id"], mode="new_exam")
     assert resp.status_code == 400
     error = resp.json()["error"]
-    assert error["code"] == "unresolved_conflicts" and len(error["details"]["duplicates"]) == 13
+    assert error["code"] == "unresolved_conflicts" and len(error["details"]["duplicates"]) == 21
 
 
 def all_decisions(decision):
@@ -146,8 +146,8 @@ def test_duplicates_copy_never_overwrites(admin_client):
     job = job_for(admin_client)
     result = new_exam(admin_client, job["id"], duplicates=all_decisions("copy"))
     assert result["exam_id"] != first["exam_id"]
-    assert result["counts"]["questions_copied"] == 13
-    assert Question.objects.count() == 26
+    assert result["counts"]["questions_copied"] == 21
+    assert Question.objects.count() == 42
     for ext, (pk, content, key, revision) in original.items():
         q = Question.objects.get(pk=pk)
         assert (q.external_id, q.content_md, q.answer_key, q.revision) == (ext, content, key, revision)
@@ -156,7 +156,7 @@ def test_duplicates_copy_never_overwrites(admin_client):
     # A third import gets -copy2 ids rather than colliding.
     third = job_for(admin_client)
     again = new_exam(admin_client, third["id"], duplicates=all_decisions("copy"))
-    assert again["counts"]["questions_copied"] == 13
+    assert again["counts"]["questions_copied"] == 21
     assert Question.objects.filter(external_id="phys-vt-graph-copy2").exists()
 
 
@@ -165,8 +165,8 @@ def test_duplicates_use_existing_places_the_bank_question(admin_client):
     ids = {q.external_id: q.id for q in Question.objects.all()}
     job = job_for(admin_client)
     result = new_exam(admin_client, job["id"], duplicates=all_decisions("use_existing"))
-    assert result["counts"]["questions_created"] == 0 and result["counts"]["questions_reused"] == 13
-    assert Question.objects.count() == 13
+    assert result["counts"]["questions_created"] == 0 and result["counts"]["questions_reused"] == 21
+    assert Question.objects.count() == 21
     exam = Exam.objects.get(pk=result["exam_id"])
     assert {i.question_id for i in exam.items.all()} == set(ids.values())
     assert exam_services.paper_report(exam)["error_count"] == 0
@@ -179,9 +179,9 @@ def test_duplicates_skip_and_mixed(admin_client):
     decisions["phys-mcq-energy"] = "use_existing"
     decisions["math-pi"] = "copy"
     result = new_exam(admin_client, job["id"], duplicates=decisions)
-    assert result["counts"]["questions_skipped"] == 11
+    assert result["counts"]["questions_skipped"] == 19
     assert result["counts"]["questions_reused"] == 1 and result["counts"]["questions_created"] == 1
-    assert Question.objects.count() == 14
+    assert Question.objects.count() == 22
 
 
 def test_everything_skipped_is_rejected(admin_client):
@@ -329,21 +329,21 @@ def test_merge_with_mapping_new_section_and_position(admin_client, target):
     assert not Question.objects.filter(external_id="phys-tf-volt").exists()
     assert not Question.objects.filter(external_id="phys-num-g").exists()
     assert Question.objects.filter(external_id="math-match-deriv").exists()
-    assert body["counts"]["sections_created"] == 1 and body["counts"]["subsections_created"] == 2
+    assert body["counts"]["sections_created"] == 3 and body["counts"]["subsections_created"] == 2
     # The target exam's pre-existing content is untouched.
     assert existing.placements.count() == 1
     report = exam_services.paper_report(exam)
-    # 1 pre-existing + vt-graph + (energy, msq) + 2 passage questions + 5 mathematics questions
-    assert report["totals"]["questions"] == 11
+    # 1 pre-existing + vt-graph + (energy, msq) + 2 passage questions + 5 mathematics + 5 pool + 3 optional questions
+    assert report["totals"]["questions"] == 19
     assert not [i for i in report["issues"] if i["code"] in ("group_not_contiguous", "group_split")]
 
 
 def test_merge_default_creates_everything_new(admin_client, target):
     exam, *_ = target
     body = merge(admin_client, job_for(admin_client)["id"], exam).json()
-    assert body["counts"]["questions_created"] == 13
-    assert exam.nodes.filter(parent__isnull=True).count() == 3  # Section 1 + Physics + Mathematics
-    assert exam.items.count() == 14
+    assert body["counts"]["questions_created"] == 21
+    assert exam.nodes.filter(parent__isnull=True).count() == 5  # Section 1 + Physics + Mathematics + Pool + Optional
+    assert exam.items.count() == 22
 
 
 def test_merge_rejects_published_and_closed(admin_client, target):

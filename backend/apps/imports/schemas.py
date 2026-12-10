@@ -1,6 +1,7 @@
 """
-Pydantic models for every JSON file of the Paperline ZIP format (v1.0) and for
-the commit request.
+Pydantic models for every JSON file of the Paperline ZIP format (v1.1; v1.0
+archives are migrated in memory, see ``versioning.py``) and for the commit
+request.
 
 These models are the single machine-readable definition of the format. They
 are used for three things:
@@ -23,19 +24,39 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from apps.exams.policies import ExamPolicies
 from apps.grading.api import QUESTION_TYPES
 
+try:  # node policies are owned by the exam engine (docs/V2-CONTRACTS.md section 2)
+    from apps.exams.policies import NodePolicies
+except ImportError:  # pragma: no cover - older exam engine without node policies
+
+    class NodePolicies(BaseModel):  # type: ignore[no-redef]
+        model_config = ConfigDict(extra="forbid")
+        shuffle: bool | None = None
+        navigation: Literal["free", "sequential", "forward_only"] | None = None
+        read_only_revisit: bool | None = None
+        question_timer_seconds: Annotated[int, Field(ge=0, le=7200)] | None = None
+        response_limit: dict[str, Any] | None = None
+        pool: dict[str, Any] | None = None
+
+
 FORMAT_NAME = "paperline-exam"
-FORMAT_VERSION = "1.0"
+FORMAT_VERSION = "1.1"
+#: Versions this server reads. 1.0 archives are migrated to 1.1 in memory.
+SUPPORTED_VERSIONS = ("1.0", "1.1")
+SUPPORTED_MAJOR = 1
+#: Keys of a node's ``policies`` object (the legacy V1 spelling ``questions`` is migrated to ``shuffle``).
+NODE_POLICY_KEYS = tuple(k for k in NodePolicies.model_fields if k != "questions")
 
 ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,100}$"
 PRESET_KEY_PATTERN = r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$"
 PRESET_REF_PATTERN = r"^[a-z0-9]+(?:[-_][a-z0-9]+)*@[0-9]+$"
 
 StableId = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
+VariantKey = Annotated[str, StringConstraints(pattern=ID_PATTERN, max_length=64)]  # ExamItem.variant_key is 64 characters
 PresetKey = Annotated[str, StringConstraints(pattern=PRESET_KEY_PATTERN, max_length=64)]
 PresetRef = Annotated[str, StringConstraints(pattern=PRESET_REF_PATTERN, max_length=80)]
 Order = Annotated[int, Field(ge=0, le=100_000, description="Position among siblings; unique per parent.")]
@@ -108,7 +129,13 @@ class SectionFile(_Strict):
     duration_minutes: Minutes | None = Field(
         default=None, description="Only used when exam timing.sectional_timing is true."
     )
-    settings: dict[str, bool] = Field(default_factory=dict, description='Per-node switches, e.g. {"shuffle": false}.')
+    settings: dict[str, bool] = Field(
+        default_factory=dict, description="Legacy boolean switches (format 1.0). Prefer 'policies' in 1.1."
+    )
+    policies: NodePolicies | None = Field(
+        default=None,
+        description="Node policies (format 1.1): shuffle, navigation, read_only_revisit, question_timer_seconds, response_limit, pool.",
+    )
 
 
 class SubsectionFile(_Strict):
@@ -116,6 +143,7 @@ class SubsectionFile(_Strict):
     title: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     order: Order
     settings: dict[str, bool] = Field(default_factory=dict)
+    policies: NodePolicies | None = Field(default=None, description="Node policies (format 1.1); overrides the section's.")
 
 
 class GroupFile(_Strict):
@@ -149,6 +177,24 @@ class QuestionFile(_Strict):
     estimated_time_seconds: Annotated[int, Field(ge=0, le=36_000)] | None = None
     shuffle_options: bool = True
     pin_position: bool = False
+    # --- format 1.1 -----------------------------------------------------------------------
+    variant_key: VariantKey | None = Field(
+        default=None,
+        description="Questions of one pool that share a variant_key are alternatives: one of them is delivered per attempt.",
+    )
+    source: Literal["manual", "import", "ai_import"] | None = Field(
+        default=None, description="Provenance. 'ai_import' marks AI generated content; imports record 'import' or 'ai_import'."
+    )
+    generated_by: Literal["ai", "human"] | None = Field(
+        default=None, description='"ai" when the question text, key or solution was produced by an AI assistant.'
+    )
+    verification_status: Literal["unverified", "verified", "needs_review"] | None = Field(
+        default=None,
+        description="Academic verification state. Imports start 'unverified' unless the importing admin trusts the archive.",
+    )
+    verification_note: Annotated[str, StringConstraints(max_length=2000)] = Field(
+        default="", description="Free text, e.g. disagreements an AI assistant found with the supplied key."
+    )
 
 
 # --- commit request ----------------------------------------------------------------------
@@ -179,6 +225,25 @@ class PlacementDecision(_Strict):
     position: Annotated[int, Field(ge=0)] | None = None
 
 
+class IncludeSpec(_Strict):
+    """Selective import: only these questions (or everything inside these sections) are imported.
+
+    Give exactly one of ``question_ids`` / ``section_ids`` (a section id selects its subsections too;
+    a subsection id selects only that subsection).
+    """
+
+    question_ids: Annotated[list[StableId], Field(max_length=20_000)] | None = None
+    section_ids: Annotated[list[StableId], Field(max_length=2_000)] | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self):
+        if (self.question_ids is None) == (self.section_ids is None):
+            raise ValueError("give exactly one of 'question_ids' or 'section_ids'")
+        if not (self.question_ids or self.section_ids):
+            raise ValueError("the selection is empty")
+        return self
+
+
 class CommitRequest(_Strict):
     mode: Literal["new_exam", "merge"]
     target_exam_id: UUID | None = Field(default=None, description="Required for mode 'merge' (a draft exam).")
@@ -192,6 +257,13 @@ class CommitRequest(_Strict):
     duplicates: dict[str, Literal["skip", "copy", "use_existing"]] = Field(
         default_factory=dict,
         description="For each archive question id that already exists in the bank (same external_id).",
+    )
+    include: IncludeSpec | None = Field(
+        default=None, description="Selective import (default: everything). Unselected questions are not imported."
+    )
+    trust_verification: bool = Field(
+        default=False,
+        description="Honour 'verification_status: verified' in non-AI archives (default: everything imports as unverified).",
     )
     nodes: dict[str, NodeDecision] = Field(default_factory=dict, description="Merge mode: archive node id -> decision.")
     placements: dict[str, PlacementDecision] = Field(

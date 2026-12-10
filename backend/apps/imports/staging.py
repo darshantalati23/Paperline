@@ -10,9 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import uuid
-from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
@@ -21,6 +19,7 @@ from apps.common.errors import ApiError, conflict
 from apps.common.models import audit
 from apps.questions.models import Question
 
+from . import stagestore
 from .archive import ArchiveRejected, Finding, read_archive
 from .models import ImportJob, ImportStatus
 from .validate import preset_statuses, validate_archive
@@ -37,23 +36,9 @@ EMPTY_SUMMARY = {
 }
 
 
-def staging_root() -> Path:
-    return Path(settings.IMPORT_STAGING_ROOT)
-
-
-def staging_path_for(job: ImportJob) -> Path | None:
-    """The job's staging directory, but only if it really lies inside the staging root."""
-    if not job.staging_dir:
-        return None
-    root = staging_root().resolve()
-    path = Path(job.staging_dir).resolve()
-    return path if path.is_relative_to(root) else None
-
-
-def remove_staging(job: ImportJob) -> None:
-    path = staging_path_for(job)
-    if path is not None:
-        shutil.rmtree(path, ignore_errors=True)
+def staging_prefix_for(job: ImportJob) -> str | None:
+    """The job's storage prefix, but only when it is a well-formed staging prefix."""
+    return stagestore.normalise_prefix(job.staging_dir)
 
 
 def _safe_filename(name: str) -> str:
@@ -76,7 +61,7 @@ def create_job(uploaded, user) -> ImportJob:
     uploaded.seek(0)
 
     job_id = uuid.uuid4()
-    staging = staging_root() / str(job_id)
+    sink = stagestore.StagingSink()
     manifest: dict = {}
     summary = dict(EMPTY_SUMMARY)
     errors: list[dict] = []
@@ -84,7 +69,7 @@ def create_job(uploaded, user) -> ImportJob:
     format_version = ""
     filename = _safe_filename(uploaded.name)
     try:
-        contents = read_archive(uploaded, staging)
+        contents = read_archive(uploaded, sink)
         result = validate_archive(contents)
         errors = [e.to_dict() for e in result.errors]
         warnings = [w.to_dict() for w in result.warnings]
@@ -95,39 +80,45 @@ def create_job(uploaded, user) -> ImportJob:
     except ArchiveRejected as exc:
         errors = [Finding(filename, exc.code, exc.message).to_dict()]
     except Exception:
-        shutil.rmtree(staging, ignore_errors=True)
+        sink.discard()
         raise
 
     status = ImportStatus.INVALID if errors else ImportStatus.VALID
     if status == ImportStatus.INVALID:
-        shutil.rmtree(staging, ignore_errors=True)  # an invalid job can never be committed
-    job = ImportJob.objects.create(
-        id=job_id,
-        created_by=user,
-        original_filename=filename,
-        size_bytes=uploaded.size,
-        sha256=digest.hexdigest(),
-        status=status,
-        format_version=format_version[:16],
-        manifest=manifest,
-        report={"errors": errors, "warnings": warnings, "summary": summary},
-        staging_dir=str(staging) if status == ImportStatus.VALID and staging.exists() else "",
-    )
-    audit(user, "import.upload", "import", job.id, filename=filename, status=status, errors=len(errors))
+        sink.discard()  # an invalid job can never be committed
+    try:
+        job = ImportJob.objects.create(
+            id=job_id,
+            created_by=user,
+            original_filename=filename,
+            size_bytes=uploaded.size,
+            sha256=digest.hexdigest(),
+            status=status,
+            format_version=format_version[:16],
+            manifest=manifest,
+            report={"errors": errors, "warnings": warnings, "summary": summary},
+            staging_dir=sink.prefix if status == ImportStatus.VALID and sink.names else "",
+        )
+        audit(user, "import.upload", "import", job.id, filename=filename, status=status, errors=len(errors))
+    except Exception:
+        sink.discard()
+        raise
     return job
 
 
-@transaction.atomic
 def discard_job(job_id, actor) -> ImportJob:
-    job = ImportJob.objects.select_for_update().get(pk=job_id)
-    if job.status == ImportStatus.COMMITTED:
-        raise conflict("already_committed", "A committed import cannot be discarded.")
-    remove_staging(job)
-    job.status = ImportStatus.DISCARDED
-    job.manifest = {}
-    job.staging_dir = ""
-    job.save(update_fields=["status", "manifest", "staging_dir"])
-    audit(actor, "import.discard", "import", job.id)
+    """Discard a job and delete its staged objects (the objects go only after the status change is saved)."""
+    with transaction.atomic():
+        job = ImportJob.objects.select_for_update().get(pk=job_id)
+        if job.status == ImportStatus.COMMITTED:
+            raise conflict("already_committed", "A committed import cannot be discarded.")
+        prefix = staging_prefix_for(job)
+        job.status = ImportStatus.DISCARDED
+        job.manifest = {}
+        job.staging_dir = ""
+        job.save(update_fields=["status", "manifest", "staging_dir"])
+        audit(actor, "import.discard", "import", job.id)
+    stagestore.delete_prefix(prefix)
     return job
 
 
@@ -143,6 +134,12 @@ def question_brief(q: dict) -> dict:
         "order": q["order"],
         "has_solution": bool((q["solution_md"] or "").strip()),
         "path": q["path"],
+        "variant_key": q.get("variant_key"),
+        "pin_position": bool(q.get("pin_position")),
+        "source": q.get("source"),
+        "generated_by": q.get("generated_by"),
+        "verification_status": q.get("verification_status") or "unverified",
+        "verification_note": q.get("verification_note") or "",
     }
 
 
@@ -258,6 +255,7 @@ def build_tree(manifest: dict) -> dict:
             "title": n["title"],
             "order": n["order"],
             "path": n["path"],
+            "policies": n.get("policies") or {},
             "entries": [entry(e) for e in n["entries"]],
         }
         if n["kind"] == "section":

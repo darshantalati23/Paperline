@@ -57,6 +57,8 @@ export function ImportJobPage() {
       </div>
 
       {job.status === 'discarded' && <div className="notice notice-info mt-3">This upload was discarded; its staged files were deleted.</div>}
+      {(job.status as string) === 'expired' && <div className="notice notice-info mt-3">This upload was never committed and expired; its staged files were deleted. Upload the archive again to import it.</div>}
+      {job.format_version && job.format_version !== '1.1' && job.status !== 'invalid' && <div className="notice notice-info mt-3">This archive uses format {job.format_version}. It is converted to format 1.1 while reading; the file itself is not changed.</div>}
       {job.status === 'committed' && (
         <div className="notice notice-success mt-3">
           Committed {formatDateTime(job.committed_at)}.{' '}

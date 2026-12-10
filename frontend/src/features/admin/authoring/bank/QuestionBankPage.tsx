@@ -1,45 +1,54 @@
-/** /admin/questions — searchable, filterable question bank. */
-import { useState } from 'react';
+/** /admin/questions — searchable, filterable question bank with verification states and bulk actions. */
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { AdminPage } from '@/app/layouts';
-import { Checkbox, EmptyState, ErrorNotice, Loading, PageHeader, SelectField, TextField } from '@/components/ui';
+import { EmptyState, ErrorNotice, Loading, PageHeader } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import { useResource } from '@/lib/useResource';
 import { QUESTION_TYPE_LABELS } from '@/lib/types';
-import { ConfirmDialog, QUESTION_TYPES } from '../builder/Dialogs';
+import { ConfirmDialog } from '../builder/Dialogs';
 import { useCatalogue } from '../catalogue';
 import { questionApi } from '../client';
-import { DIFFICULTIES, type QuestionBrief } from '../types';
+import { BankFilterBar } from './BankFilterBar';
+import { EMPTY_FILTERS, SOURCE_LABELS, bankApi, hasAnyFilter, type BankFilters, type BankRow } from './bankApi';
+import { BulkBar } from './BulkBar';
+import { VerificationBadge } from './VerificationBadge';
+import { VerifyDialog } from './VerifyDialog';
 
 const PAGE = 25;
 
 export default function QuestionBankPage() {
   const navigate = useNavigate();
-  const [q, setQ] = useState('');
-  const [type, setType] = useState('');
-  const [difficulty, setDifficulty] = useState('');
-  const [topic, setTopic] = useState('');
-  const [preset, setPreset] = useState('');
-  const [archived, setArchived] = useState(false);
+  const [filters, setFilters] = useState<BankFilters>(EMPTY_FILTERS);
   const [page, setPage] = useState(0);
-  const [toDelete, setToDelete] = useState<QuestionBrief | null>(null);
+  const [toDelete, setToDelete] = useState<BankRow | null>(null);
+  const [toVerify, setToVerify] = useState<BankRow | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState<{ kind: 'danger' | 'info'; text: string } | null>(null);
 
   const { catalogue } = useCatalogue();
   const topics = useResource(() => questionApi.topics(), []);
   const list = useResource(
-    (signal) => new Promise<Awaited<ReturnType<typeof questionApi.list>>>((resolve, reject) => {
+    (signal) => new Promise<Awaited<ReturnType<typeof bankApi.list>>>((resolve, reject) => {
       // Light debounce so typing in the search box does not fire a request per key.
-      const t = window.setTimeout(() => questionApi.list({ q, type, difficulty, topic, preset, archived, limit: PAGE, offset: page * PAGE }, signal).then(resolve, reject), 250);
+      const t = window.setTimeout(() => bankApi.list(filters, PAGE, page * PAGE, signal).then(resolve, reject), 250);
       signal.addEventListener('abort', () => window.clearTimeout(t));
     }),
-    [q, type, difficulty, topic, preset, archived, page],
+    [JSON.stringify(filters), page],
   );
 
-  const filterChange = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(0); };
+  const change = (patch: Partial<BankFilters>) => { setFilters((f) => ({ ...f, ...patch })); setPage(0); setSelected(new Set()); };
   const rows = list.data?.results ?? [];
   const count = list.data?.count ?? 0;
+
+  const selectAll = useRef<HTMLInputElement>(null);
+  const allOnPage = rows.length > 0 && rows.every((r) => selected.has(r.id));
+  const someOnPage = rows.some((r) => selected.has(r.id));
+  useEffect(() => { if (selectAll.current) selectAll.current.indeterminate = someOnPage && !allOnPage; }, [someOnPage, allOnPage]);
+
+  const toggle = (id: string, on: boolean) => setSelected((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  const togglePage = (on: boolean) => setSelected((s) => { const n = new Set(s); for (const r of rows) { if (on) n.add(r.id); else n.delete(r.id); } return n; });
 
   const act = async (fn: () => Promise<unknown>) => {
     setMessage(null);
@@ -64,6 +73,8 @@ export default function QuestionBankPage() {
     }
   };
 
+  const label = (r: BankRow) => r.title || (r.snippet ?? '').replace(/\s+/g, ' ').slice(0, 90) || 'Untitled question';
+
   return (
     <AdminPage wide>
       <PageHeader
@@ -71,49 +82,51 @@ export default function QuestionBankPage() {
         description="Every question across your examinations. Edits here also change the papers that use the question."
         actions={<Link className="btn btn-primary no-underline" to="/admin/questions/new">New question</Link>}
       />
-      <form className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1.4fr_auto]" role="search" aria-label="Filter questions" onSubmit={(e) => e.preventDefault()}>
-        <TextField label="Search" type="search" value={q} placeholder="Title, text or external ID" onChange={(e) => filterChange(setQ)(e.target.value)} />
-        <SelectField label="Type" value={type} onChange={(e) => filterChange(setType)(e.target.value)}>
-          <option value="">All</option>
-          {QUESTION_TYPES.map((t) => <option key={t} value={t}>{QUESTION_TYPE_LABELS[t]}</option>)}
-        </SelectField>
-        <SelectField label="Difficulty" value={difficulty} onChange={(e) => filterChange(setDifficulty)(e.target.value)}>
-          <option value="">All</option>
-          {DIFFICULTIES.filter((d) => d.value).map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
-        </SelectField>
-        <SelectField label="Topic" value={topic} onChange={(e) => filterChange(setTopic)(e.target.value)}>
-          <option value="">All</option>
-          {topics.data?.map((t) => <option key={t} value={t}>{t}</option>)}
-        </SelectField>
-        <SelectField label="Grading preset" value={preset} onChange={(e) => filterChange(setPreset)(e.target.value)}>
-          <option value="">All</option>
-          {catalogue?.presets.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
-        </SelectField>
-        <div className="flex items-end pb-1.5"><Checkbox label="Show archived" checked={archived} onChange={filterChange(setArchived)} /></div>
-      </form>
+      <BankFilterBar
+        filters={filters}
+        topics={topics.data ?? []}
+        catalogue={catalogue}
+        onChange={change}
+        onReset={() => { setFilters(EMPTY_FILTERS); setPage(0); setSelected(new Set()); }}
+      />
 
       {message && <div className="mb-3"><div className={`notice notice-${message.kind}`} role="status">{message.text}</div></div>}
       {list.loading && !list.data ? <Loading /> : list.error ? <ErrorNotice message={list.error} onRetry={list.reload} /> : rows.length === 0 ? (
-        <EmptyState title={q || type || difficulty || topic || preset ? 'No questions match these filters' : 'The question bank is empty'} action={<Link className="btn btn-primary no-underline" to="/admin/questions/new">Create a question</Link>}>
+        <EmptyState title={hasAnyFilter(filters) ? 'No questions match these filters' : 'The question bank is empty'} action={<Link className="btn btn-primary no-underline" to="/admin/questions/new">Create a question</Link>}>
           Questions you create in a paper or here are collected in this bank.
         </EmptyState>
       ) : (
         <>
           <div className="table-wrap relative">
             <table className="table">
-              <caption className="sr-only">Questions</caption>
+              <caption className="sr-only">Questions. Tick rows to change several questions at once.</caption>
               <thead>
-                <tr><th scope="col">Question</th><th scope="col">Type</th><th scope="col">Difficulty</th><th scope="col">Topics</th><th scope="col">Preset</th><th scope="col">Problems</th><th scope="col">Updated</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+                <tr>
+                  <th scope="col" className="w-8"><input ref={selectAll} type="checkbox" aria-label="Select all questions on this page" checked={allOnPage} onChange={(e) => togglePage(e.target.checked)} /></th>
+                  <th scope="col">Question</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Difficulty</th><th scope="col">Topics</th><th scope="col">Preset</th><th scope="col">Problems</th><th scope="col">Updated</th><th scope="col"><span className="sr-only">Actions</span></th>
+                </tr>
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.id} className={r.is_archived ? 'opacity-60' : ''}>
+                  <tr key={r.id} className={`${r.is_archived ? 'opacity-60' : ''} ${selected.has(r.id) ? 'bg-forest-tint' : ''}`}>
+                    <td><input type="checkbox" aria-label={`Select ${label(r)}`} checked={selected.has(r.id)} onChange={(e) => toggle(r.id, e.target.checked)} /></td>
                     <td className="min-w-[220px] max-w-[360px]">
-                      <Link to={`/admin/questions/${r.id}`} className="font-medium">{r.title || (r.snippet ?? '').replace(/\s+/g, ' ').slice(0, 90) || 'Untitled question'}</Link>
+                      <Link to={`/admin/questions/${r.id}`} className="font-medium">{label(r)}</Link>
                       {r.external_id && <span className="ml-2 text-xs text-mute">{r.external_id}</span>}
                       {r.is_archived && <span className="tag ml-2">archived</span>}
+                      <div className="mt-1 flex flex-wrap gap-1 text-xs">
+                        {r.has_duplicates && <span className="tag tag-warning" title="Another question has the same text and options">Possible duplicate</span>}
+                        {r.has_image && <span className="tag">Image</span>}
+                        {!r.has_solution && <span className="tag">No solution</span>}
+                        {r.source !== 'manual' && <span className="text-mute">{SOURCE_LABELS[r.source]}</span>}
+                      </div>
                     </td>
                     <td className="whitespace-nowrap">{QUESTION_TYPE_LABELS[r.type].replace(/ \(.*\)/, '')}</td>
+                    <td className="whitespace-nowrap">
+                      <button type="button" className="cursor-pointer border-0 bg-transparent p-0" aria-label={`Verification: ${r.verification_status.replace('_', ' ')}. Change status`} onClick={() => setToVerify(r)}>
+                        <VerificationBadge status={r.verification_status} />
+                      </button>
+                    </td>
                     <td>{r.difficulty || <span className="text-mute">—</span>}</td>
                     <td className="max-w-[180px] text-soft">{r.topics.join(', ') || '—'}</td>
                     <td className="whitespace-nowrap text-soft">{r.preset?.name ?? <span className="text-danger">none</span>}</td>
@@ -135,12 +148,26 @@ export default function QuestionBankPage() {
           <div className="mt-3 flex items-center justify-between text-sm text-soft">
             <span>{page * PAGE + 1}–{page * PAGE + rows.length} of {count}</span>
             <span className="flex gap-2">
-              <button type="button" className="btn btn-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</button>
-              <button type="button" className="btn btn-sm" disabled={(page + 1) * PAGE >= count} onClick={() => setPage((p) => p + 1)}>Next</button>
+              <button type="button" className="btn btn-sm" disabled={page === 0} onClick={() => { setPage((p) => p - 1); setSelected(new Set()); }}>Previous</button>
+              <button type="button" className="btn btn-sm" disabled={(page + 1) * PAGE >= count} onClick={() => { setPage((p) => p + 1); setSelected(new Set()); }}>Next</button>
             </span>
           </div>
         </>
       )}
+      {selected.size > 0 && (
+        <BulkBar
+          selected={[...selected]}
+          catalogue={catalogue}
+          topics={topics.data ?? []}
+          onClear={() => setSelected(new Set())}
+          onDone={() => { void list.reload(); void topics.reload(); }}
+        />
+      )}
+      <VerifyDialog
+        question={toVerify ? { id: toVerify.id, title: label(toVerify), status: toVerify.verification_status, note: toVerify.verification?.note ?? '' } : null}
+        onClose={() => setToVerify(null)}
+        onDone={() => { setToVerify(null); void list.reload(); }}
+      />
       <ConfirmDialog open={toDelete != null} title="Delete this question?" confirmLabel="Delete question" danger onClose={() => setToDelete(null)} onConfirm={() => void doDelete()}>
         <p>&ldquo;{toDelete?.title || 'Untitled question'}&rdquo; will be permanently deleted. Questions that are part of an examination cannot be deleted; archive those instead.</p>
       </ConfirmDialog>

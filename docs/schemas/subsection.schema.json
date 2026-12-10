@@ -1,5 +1,144 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "NodePolicies": {
+      "additionalProperties": false,
+      "properties": {
+        "shuffle": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shuffle"
+        },
+        "questions": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Questions"
+        },
+        "navigation": {
+          "anyOf": [
+            {
+              "enum": [
+                "free",
+                "sequential",
+                "forward_only"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Navigation"
+        },
+        "read_only_revisit": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Read Only Revisit"
+        },
+        "question_timer_seconds": {
+          "anyOf": [
+            {
+              "maximum": 7200,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Timer Seconds"
+        },
+        "response_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResponseLimit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PoolPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "NodePolicies",
+      "type": "object"
+    },
+    "PoolPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "draw": {
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Draw",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "draw"
+      ],
+      "title": "PoolPolicy",
+      "type": "object"
+    },
+    "ResponseLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "mode": {
+          "default": "limit",
+          "enum": [
+            "limit",
+            "best_of"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "title": "ResponseLimit",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "id": {
@@ -26,6 +165,18 @@
       },
       "title": "Settings",
       "type": "object"
+    },
+    "policies": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NodePolicies"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Node policies (format 1.1); overrides the section's."
     }
   },
   "required": [

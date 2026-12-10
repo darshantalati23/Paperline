@@ -15,6 +15,7 @@ import { QuestionEditor } from '../editor/QuestionEditor';
 import { GradingPanel } from '../grading/GradingPanel';
 import { MetadataPanel } from '../grading/MetadataPanel';
 import { useQuestionDraft } from '../useQuestionDraft';
+import { VerificationPanel } from './VerificationPanel';
 
 function NewQuestion() {
   const navigate = useNavigate();
@@ -70,6 +71,7 @@ export default function QuestionEditPage() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="min-w-0"><QuestionEditor draft={draft} /></div>
           <aside className="grid content-start gap-5" aria-label="Grading and details">
+            <VerificationPanel questionId={questionId} revision={draft.question?.revision} />
             <section className="panel p-4"><h2 className="mb-3 text-base">Grading</h2><GradingPanel draft={draft} /></section>
             <section className="panel p-4"><h2 className="mb-3 text-base">Details</h2><MetadataPanel draft={draft} /></section>
           </aside>
