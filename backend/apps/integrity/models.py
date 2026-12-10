@@ -70,6 +70,14 @@ CLIENT_SAFE_KINDS = frozenset(
         EventKind.CLIENT_ONLINE,
         EventKind.INSTRUCTIONS_OPENED,
         EventKind.CALCULATOR_OPENED,
+        # V2: focus / fullscreen / overlay / announcement signals (docs/V2-CONTRACTS.md §5).
+        EventKind.INSTRUCTIONS_CLOSED,
+        EventKind.CALCULATOR_CLOSED,
+        EventKind.FOCUS_LOST,
+        EventKind.FOCUS_GAINED,
+        EventKind.FULLSCREEN_EXIT,
+        EventKind.FULLSCREEN_ENTER,
+        EventKind.ANNOUNCEMENT_SEEN,
     }
 )
 
@@ -96,3 +104,22 @@ class AttemptEvent(AppendOnlyModel):
                 name="uniq_client_event_per_attempt",
             )
         ]
+
+
+class Announcement(AppendOnlyModel):
+    """A message an administrator sends to everybody sitting an examination.
+
+    Append-only: an announcement is never edited or withdrawn, so the record of
+    what students were told stays truthful. Students receive announcements
+    created at or after the start of their attempt."""
+
+    exam = models.ForeignKey("exams.Exam", on_delete=models.CASCADE, related_name="announcements")
+    message = models.CharField(max_length=500)
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(default=_server_now, db_index=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["exam", "created_at"])]
