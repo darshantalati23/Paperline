@@ -1,0 +1,76 @@
+/** "New examination": title + template choice (templates are editable starting points). */
+import { useEffect, useState } from 'react';
+import { Dialog } from '@/components/Dialog';
+import { ErrorNotice, Loading, TextField } from '@/components/ui';
+import { errorMessage } from '@/lib/api';
+import { examApi } from '../client';
+import type { Exam, ExamTemplate } from '../types';
+
+export function NewExamDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (exam: Exam) => void }) {
+  const [templates, setTemplates] = useState<ExamTemplate[] | null>(null);
+  const [title, setTitle] = useState('');
+  const [template, setTemplate] = useState('custom');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setBusy(false);
+    examApi.templates().then(setTemplates, (e) => setError(errorMessage(e)));
+  }, [open]);
+
+  const submit = async () => {
+    if (!title.trim()) {
+      setError('Give the examination a title.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      onCreated(await examApi.create(title.trim(), template));
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="New examination"
+      width={600}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>{busy ? 'Creating…' : 'Create examination'}</button>
+        </>
+      }
+    >
+      <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <TextField label="Title" value={title} maxLength={200} autoFocus onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Mock Test 3 – Full syllabus" />
+        <fieldset>
+          <legend className="field-label mb-1">Start from a template</legend>
+          <p className="mb-2 text-xs text-mute">Templates only set up structure and defaults. Everything can be changed afterwards.</p>
+          {!templates && !error ? <Loading /> : (
+            <div className="grid gap-1.5">
+              {templates?.map((t) => (
+                <label key={t.key} className={`flex cursor-pointer items-start gap-2 rounded border px-3 py-2 ${template === t.key ? 'border-forest bg-forest-tint' : 'border-line bg-white'}`}>
+                  <input type="radio" name="template" className="mt-[3px]" checked={template === t.key} onChange={() => setTemplate(t.key)} />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{t.label}</span>
+                    <span className="block text-xs text-soft">{t.description}</span>
+                    <span className="block text-xs text-mute">Sections: {t.section_titles.join(' · ')}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+        </fieldset>
+        {error && <ErrorNotice message={error} />}
+        <button type="submit" className="sr-only" tabIndex={-1}>Create</button>
+      </form>
+    </Dialog>
+  );
+}

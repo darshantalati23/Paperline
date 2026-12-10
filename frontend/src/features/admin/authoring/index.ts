@@ -1,10 +1,7 @@
 /** Admin authoring studio: exam list, paper builder, settings, summary, question bank. */
-import { Placeholder } from '@/components/Placeholder';
-import { createElement } from 'react';
-
-export const ExamListPage = () => createElement(Placeholder, { name: 'Examinations' });
-export const ExamBuilderPage = () => createElement(Placeholder, { name: 'Builder' });
-export const ExamSettingsPage = () => createElement(Placeholder, { name: 'Settings' });
-export const ExamSummaryPage = () => createElement(Placeholder, { name: 'Summary' });
-export const QuestionBankPage = () => createElement(Placeholder, { name: 'Question bank' });
-export const QuestionEditPage = () => createElement(Placeholder, { name: 'Question editor' });
+export { default as ExamListPage } from './exams/ExamListPage';
+export { default as ExamBuilderPage } from './builder/ExamBuilderPage';
+export { default as ExamSettingsPage } from './exams/ExamSettingsPage';
+export { default as ExamSummaryPage } from './exams/ExamSummaryPage';
+export { default as QuestionBankPage } from './bank/QuestionBankPage';
+export { default as QuestionEditPage } from './bank/QuestionEditPage';
