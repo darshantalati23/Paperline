@@ -6,6 +6,11 @@ tested), **partial** (exists but incomplete or untested), **missing**.
 "Owner" is the module that implements the gap in V2. The matrix is updated as
 milestones land (see `docs/PROGRESS.md`).
 
+**Status at the end of V2 implementation:** every row below has been
+implemented on the V2 branch; see `docs/PROGRESS.md` (V2 section) for what is
+verified, and "Known limitations" in the final report for partial items
+(cloud deployment not verified; KaTeX/vitest upgrades deferred).
+
 ## P0 — correctness, accounts, security, deployment
 
 | Area | V1 state (evidence) | Gap | Owner |
