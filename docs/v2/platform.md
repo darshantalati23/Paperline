@@ -100,3 +100,7 @@ signing and latency, real TLS certificates and HSTS.
 * Question images are `no-store`: the browser re-requests them.
 * Results CSV still prints `username` (equal to the email for new and demo accounts);
   the results module may add an explicit email column.
+
+## Re-run on the final V2 code (2026-12-10)
+
+`node deploy/proxy-sim/smoke.mjs` against the simulated Vercel → Render topology after all V2 modules landed: **29/29 checks passed** (same checks as above). Real Vercel/Render/Neon/R2 behaviour remains unverified.
