@@ -11,7 +11,7 @@ percentiles and errors. Standard library only.
         --admin-email admin@paperline.com --admin-password 1234 --students 25
 
 Run it only against a local or explicitly authorised environment. It creates
-throw-away student accounts (`load-<run>-<n>@example.invalid`) and one exam.
+throw-away student accounts (`load-<run>-<n>@example.com`) and one exam.
 Results describe *this* machine and configuration only; do not extrapolate
 them to hosted capacity.
 """
@@ -192,7 +192,7 @@ def main() -> None:
     failures: list[str] = []
     threads = [
         threading.Thread(target=student_journey, args=(args.base, stats, exam_id,
-                         f"load-{run}-{i}@example.invalid", f"Load-pass-{run}-{i}!", args.think, barrier, failures))
+                         f"load-{run}-{i}@example.com", f"Load-pass-{run}-{i}!", args.think, barrier, failures))
         for i in range(args.students)
     ]
     started = time.perf_counter()
