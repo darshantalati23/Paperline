@@ -38,6 +38,44 @@ export function scheduleBrief(e: Timing): string {
   return [TIMING_LABELS[e.timing_mode], dur, when ? formatDateTime(when) : null].filter(Boolean).join(' · ');
 }
 
+export interface ScheduleExtras {
+  hardClose?: boolean;
+  /** `null` = unlimited, absent = not described. */
+  maxAttempts?: number | null;
+  cooldownMinutes?: number;
+  carryForward?: boolean;
+  earlyFinish?: boolean;
+  questionTimerSeconds?: number | null;
+  choose?: number | null;
+}
+
+const secondsText = (s: number) => (s < 60 ? `${s} seconds` : s % 60 === 0 ? `${s / 60} min` : `${Math.floor(s / 60)} min ${s % 60} s`);
+
+/** Sentences about retakes, hard close and timers, appended to the schedule description. */
+export function describeExtras(e: Timing, x: ScheduleExtras): string {
+  const out: string[] = [];
+  const at = (iso: string | null) => (iso ? formatDateTime(iso) : '(not set)');
+  if (x.maxAttempts !== undefined) {
+    out.push(
+      x.maxAttempts === null ? 'Students may retake it as often as they like'
+      : x.maxAttempts === 1 ? 'Each student has a single attempt'
+      : `Each student may attempt it up to ${x.maxAttempts} times`,
+    );
+    if (x.maxAttempts !== 1 && x.cooldownMinutes) out[out.length - 1] += `, waiting at least ${formatDuration(x.cooldownMinutes * 60)} after each submission`;
+    out[out.length - 1] += '.';
+  }
+  if (x.hardClose) {
+    out.push(`Hard close: no attempt, including ones with extra time, runs past ${at(e.closes_at)}.`);
+  } else if (e.closes_at && e.timing_mode !== 'untimed') {
+    out.push('Without a hard close, accommodations may let an individual attempt run past the closing time.');
+  }
+  if (x.carryForward && e.sectional_timing) out.push('Finishing a section early adds its unused time to the next section.');
+  else if (e.sectional_timing && x.earlyFinish === false) out.push('Sections cannot be finished early; students wait for the next one to open.');
+  if (x.questionTimerSeconds) out.push(`Each question is limited to ${secondsText(x.questionTimerSeconds)} unless a section says otherwise.`);
+  if (x.choose) out.push(`Students choose ${x.choose} of the offered sections.`);
+  return out.join(' ');
+}
+
 /** Plain-language description of the resulting schedule, shown beside the timing controls. */
 export function describeSchedule(e: Timing, sectionMinutes?: number): string {
   const total = e.sectional_timing ? (sectionMinutes ? sectionMinutes * 60 : null) : e.duration_seconds;

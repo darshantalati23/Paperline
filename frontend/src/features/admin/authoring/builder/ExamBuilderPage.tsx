@@ -12,7 +12,7 @@ import { ApiError, errorMessage } from '@/lib/api';
 import { ExamTabs } from '../../shared/ExamTabs';
 import '../authoring.css';
 import { loadCatalogue, suggestedPresetRef } from '../catalogue';
-import { examApi, treeApi } from '../client';
+import { examApi, treeApi, type ItemBulkAction } from '../client';
 import { defaultContent } from '../defaults';
 import { Icon, ICONS, SaveStatus } from '../editor/common';
 import { QuestionEditor } from '../editor/QuestionEditor';
@@ -21,7 +21,8 @@ import { MetadataPanel } from '../grading/MetadataPanel';
 import type { Exam, ExamTemplate, QuestionType, Tree, TreeItem, TreeNode } from '../types';
 import { useQuestionDraft } from '../useQuestionDraft';
 import { AddQuestionDialog, BankPickerDialog, ConfirmDialog, NodeDialog } from './Dialogs';
-import { allNodes, itemOfQuestion, nodePath, numberItems, replaceQuestion } from './layout';
+import { BulkBar, QuestionPropsDialog, type ResultLine } from './BulkBar';
+import { allNodes, itemOfQuestion, itemsById, nodePath, numberItems, orderOf, replaceQuestion, splitGroups, toLayout, withGroupMembers } from './layout';
 import { PaperTree } from './PaperTree';
 
 type Segment = 'paper' | 'question' | 'grading';
@@ -45,6 +46,12 @@ export default function ExamBuilderPage() {
   const [editNode, setEditNode] = useState<TreeNode | null>(null);
   const [removeItem, setRemoveItem] = useState<TreeItem | null>(null);
   const [saving, setSaving] = useState(false);
+  const [lastFailed, setLastFailed] = useState(false);
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [bulkResults, setBulkResults] = useState<ResultLine[] | null>(null);
+  const [bulkNotes, setBulkNotes] = useState<string[]>([]);
+  const [bulkRemove, setBulkRemove] = useState(false);
+  const [propsOpen, setPropsOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -59,6 +66,15 @@ export default function ExamBuilderPage() {
   }, [examId]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void loadCatalogue().catch(() => undefined); }, []);
+
+  // Deep link from the Summary (?node=<id>) opens that part's settings.
+  const nodeParam = params.get('node');
+  useEffect(() => {
+    if (!nodeParam || !tree) return;
+    const n = allNodes(tree).find((x) => x.id === nodeParam);
+    if (n) setEditNode(n);
+    setParams((p) => { const next = new URLSearchParams(p); next.delete('node'); return next; }, { replace: true });
+  }, [nodeParam, tree, setParams]);
 
   const draft = useQuestionDraft(selected, (q) => setTree((t) => (t ? replaceQuestion(t, q) : t)));
 
@@ -83,11 +99,13 @@ export default function ExamBuilderPage() {
   const mutate = useCallback(
     async (fn: () => Promise<Tree>, optimistic?: Tree) => {
       setNotice(null);
+      setLastFailed(false);
       if (optimistic) setTree(optimistic);
       setSaving(true);
       try {
         setTree(await fn());
       } catch (err) {
+        setLastFailed(true);
         const stale = err instanceof ApiError && err.code === 'stale_layout';
         setNotice({
           kind: stale ? 'info' : 'danger',
@@ -102,7 +120,10 @@ export default function ExamBuilderPage() {
   );
 
   const applyLayout = useCallback(
-    (next: Tree) => mutate(() => treeApi.layout(examId, { sections: next.sections.map((s) => ({ id: s.id, items: s.items.map((i) => i.item_id), subsections: (s.subsections ?? []).map((c) => ({ id: c.id, items: c.items.map((i) => i.item_id) })) })) }), next),
+    (next: Tree, notes: string[] = []) => {
+      setBulkNotes(notes);
+      return mutate(() => treeApi.layout(examId, toLayout(next)), next);
+    },
     [examId, mutate],
   );
 
@@ -134,6 +155,75 @@ export default function ExamBuilderPage() {
   };
 
   const numbers = useMemo(() => (tree ? numberItems(tree) : {}), [tree]);
+  const moveTargets = useMemo(() => (tree ? allNodes(tree).map((n) => ({ id: n.id, label: nodePath(tree, n.id) })) : []), [tree]);
+  const brokenGroups = useMemo(() => (tree ? splitGroups(tree) : []), [tree]);
+
+  // Selection follows the tree: drop items that no longer exist.
+  useEffect(() => {
+    if (!tree) return;
+    const all = new Set(orderOf(tree));
+    setSelection((s) => (Array.from(s).every((i) => all.has(i)) ? s : new Set(Array.from(s).filter((i) => all.has(i)))));
+  }, [tree]);
+
+  const selectedIds = (): string[] => (tree ? orderOf(tree).filter((i) => selection.has(i)) : []);
+  const labelOfItem = (id: string) => {
+    const it = tree ? itemsById(tree)[id] : undefined;
+    return it ? `Q${numbers[id]}${it.question.title ? ` ${it.question.title}` : ''}` : id;
+  };
+
+  const bulkItems = async (action: ItemBulkAction, extra: { node_id?: string; variant_key?: string } = {}) => {
+    if (!tree) return;
+    let ids = selectedIds();
+    const notes: string[] = [];
+    if (action === 'move') {
+      const grown = withGroupMembers(tree, ids);
+      if (grown.added) notes.push(`${grown.added} more question${grown.added === 1 ? '' : 's'} moved with the selection because passage questions stay together.`);
+      ids = grown.ids;
+    }
+    setBulkNotes(notes);
+    setBulkResults(null);
+    let outcome: ResultLine[] | null = null;
+    await mutate(async () => {
+      try {
+        const r = await treeApi.bulkItems(examId, { item_ids: ids, action, ...extra });
+        outcome = ids.map((id) => ({ id, label: labelOfItem(id), ok: true }));
+        return r.tree;
+      } catch (err) {
+        outcome = ids.map((id) => ({ id, label: labelOfItem(id), ok: false, message: errorMessage(err) }));
+        throw err;
+      }
+    });
+    setBulkResults(outcome);
+    if (action === 'move') setSelection(new Set(ids));
+  };
+  const duplicateSelected = async () => {
+    const ids = selectedIds();
+    setBulkNotes([]);
+    setBulkResults(null);
+    let outcome: ResultLine[] | null = null;
+    let created: string[] = [];
+    await mutate(async () => {
+      try {
+        const r = await treeApi.duplicateItems(examId, ids);
+        created = r.created_item_ids;
+        outcome = ids.map((id) => ({ id, label: labelOfItem(id), ok: true }));
+        return r.tree;
+      } catch (err) {
+        outcome = ids.map((id) => ({ id, label: labelOfItem(id), ok: false, message: errorMessage(err) }));
+        throw err;
+      }
+    });
+    setBulkResults(outcome);
+    if (created.length) setSelection(new Set(created));
+  };
+  const confirmBulkRemove = async () => {
+    setBulkRemove(false);
+    const ids = selectedIds();
+    const open = selectedItem && ids.includes(selectedItem.item_id);
+    await bulkItems('remove');
+    setSelection(new Set());
+    if (open) setParams({}, { replace: true });
+  };
   const selectedItem = tree ? itemOfQuestion(tree, selected) : undefined;
   const target = (id: string | null) => (tree && id ? nodePath(tree, id) : '');
 
@@ -151,6 +241,11 @@ export default function ExamBuilderPage() {
           {readOnly
             ? 'This examination is closed and cannot be edited. Duplicate it from the examination list to make changes.'
             : `Published version ${exam.published_version?.version ?? ''} is frozen. Edits here change the draft only; ${exam.counts.attempts ? 'attempts have started, so duplicate the examination to publish a revised paper.' : 'publish again from the Summary to release them.'}`}
+        </div>
+      )}
+      {brokenGroups.length > 0 && !readOnly && (
+        <div className="notice notice-warning mx-4 mt-2 sm:mx-6" role="status">
+          {brokenGroups.length} passage group{brokenGroups.length === 1 ? ' is' : 's are'} split apart (probably imported or edited elsewhere). Move one of its questions to put them back together; the Summary lists this as an error until then.
         </div>
       )}
       {notice && (
@@ -172,15 +267,39 @@ export default function ExamBuilderPage() {
         <aside className="au-pane au-pane-tree" data-open={treeOpen} aria-label="Paper outline">
           <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
             <span className="au-section-title">Paper <span className="font-normal text-mute tabular">· {Object.keys(numbers).length} questions</span></span>
-            {saving && <span className="text-xs text-mute" role="status">Saving…</span>}
+            <span className={`au-status ${lastFailed ? 'au-status-error' : saving ? 'au-status-dirty' : 'au-status-saved'}`} role="status" aria-live="polite">
+              {saving ? 'Saving…' : lastFailed ? 'Last change failed; reloaded' : 'Saved'}
+            </span>
           </div>
+          {!readOnly && (
+            <BulkBar
+              count={selection.size}
+              total={Object.keys(numbers).length}
+              targets={moveTargets}
+              busy={saving}
+              results={bulkResults}
+              notices={bulkNotes}
+              onClear={() => setSelection(new Set())}
+              onSelectAll={() => setSelection(new Set(orderOf(tree)))}
+              onMove={(nodeId) => void bulkItems('move', { node_id: nodeId })}
+              onPin={(on) => void bulkItems(on ? 'pin' : 'unpin')}
+              onRemove={() => setBulkRemove(true)}
+              onDuplicate={() => void duplicateSelected()}
+              onVariant={(key) => void bulkItems('set_variant', { variant_key: key })}
+              onProps={() => setPropsOpen(true)}
+              onDismiss={() => { setBulkResults(null); setBulkNotes([]); }}
+            />
+          )}
           <PaperTree
             tree={tree}
             selectedQuestionId={selected}
             readOnly={Boolean(readOnly)}
             sectional={sectional}
             onSelect={(id) => void select(id)}
-            onLayout={(next) => void applyLayout(next)}
+            onLayout={(next, notes) => void applyLayout(next, notes)}
+            selection={selection}
+            onSelection={setSelection}
+            onVariant={(i, key) => void mutate(() => treeApi.patchItem(examId, i.item_id, { variant_key: key }))}
             onAddQuestion={setAddTarget}
             onAddFromBank={setBankTarget}
             onAddNode={(p) => void addNode(p)}
@@ -274,6 +393,26 @@ export default function ExamBuilderPage() {
           if (had && [had, ...(had.subsections ?? [])].some((x) => x.items.some((i) => i.question.id === selected))) setParams({}, { replace: true });
         }}
       />
+      <QuestionPropsDialog
+        open={propsOpen}
+        questionIds={tree ? Array.from(selection).map((i) => itemsById(tree)[i]?.question.id).filter(Boolean) : []}
+        labelOf={(qid) => {
+          const it = tree ? Object.values(itemsById(tree)).find((x) => x.question.id === qid) : undefined;
+          return it ? labelOfItem(it.item_id) : qid;
+        }}
+        onClose={() => setPropsOpen(false)}
+        onApplied={() => void load()}
+      />
+      <ConfirmDialog
+        open={bulkRemove}
+        title={`Remove ${selection.size} question${selection.size === 1 ? '' : 's'} from this paper?`}
+        confirmLabel="Remove from paper"
+        danger
+        onClose={() => setBulkRemove(false)}
+        onConfirm={() => void confirmBulkRemove()}
+      >
+        <p>The questions stay in the question bank and in any other examination that uses them.</p>
+      </ConfirmDialog>
       <ConfirmDialog
         open={removeItem != null}
         title="Remove from this paper?"

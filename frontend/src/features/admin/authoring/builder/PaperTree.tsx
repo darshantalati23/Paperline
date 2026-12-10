@@ -19,8 +19,10 @@ import { QUESTION_TYPE_LABELS } from '@/lib/types';
 import { Icon, ICONS, Menu, MenuItem, arrayMove } from '../editor/common';
 import type { Tree, TreeItem, TreeNode } from '../types';
 import {
-  allNodes, containersOf, findNodeOfItem, itemsById, moveItemTo, nodePath, numberItems, shiftItem, shiftNode, withContainers,
+  allNodes, containersOf, findNodeOfItem, itemsById, moveItemTo, nodePath, numberItems, rangeBetween, repairGroups, shiftItem, shiftNode,
+  visibleOrder, withContainers,
 } from './layout';
+import { policyChips } from './policies';
 
 const TYPE_SHORT: Record<string, string> = {
   mcq: 'MCQ', msq: 'MSQ', true_false: 'T/F', numerical: 'Num', text: 'Text', matching: 'Match', ordering: 'Order', multi_numerical: 'Multi-num',
@@ -32,7 +34,10 @@ export interface PaperTreeProps {
   readOnly: boolean;
   sectional: boolean;
   onSelect: (questionId: string) => void;
-  onLayout: (next: Tree) => void;
+  onLayout: (next: Tree, notes?: string[]) => void;
+  selection: Set<string>;
+  onSelection: (next: Set<string>) => void;
+  onVariant: (item: TreeItem, key: string) => void;
   onAddQuestion: (nodeId: string) => void;
   onAddFromBank: (nodeId: string) => void;
   onAddNode: (parentId: string | null) => void;
@@ -47,6 +52,30 @@ export function PaperTree(props: PaperTreeProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const dragging = useRef(false);
+  const anchor = useRef<string | null>(null);
+
+  /** Apply a finished move: keep passage groups together, then hand the tree to the page. */
+  const commitMove = (moved: string, nextContainers: Record<string, string[]>) => {
+    const { containers: fixed, notes } = repairGroups(tree, nextContainers, moved);
+    setContainers(fixed);
+    if (JSON.stringify(fixed) !== JSON.stringify(containersOf(tree))) props.onLayout(withContainers(tree, fixed), notes);
+  };
+  const moveWith = (moved: string, next: Tree) => commitMove(moved, containersOf(next));
+
+  const toggleSelect = (itemId: string, shift: boolean) => {
+    const next = new Set(props.selection);
+    if (shift && anchor.current && anchor.current !== itemId) {
+      for (const id of rangeBetween(visibleOrder(tree, collapsed), anchor.current, itemId)) next.add(id);
+    } else if (next.has(itemId)) next.delete(itemId);
+    else next.add(itemId);
+    anchor.current = itemId;
+    props.onSelection(next);
+  };
+  const toggleNode = (ids: string[], on: boolean) => {
+    const next = new Set(props.selection);
+    for (const id of ids) on ? next.add(id) : next.delete(id);
+    props.onSelection(next);
+  };
 
   useEffect(() => {
     if (!dragging.current) setContainers(containersOf(tree));
@@ -105,8 +134,7 @@ export function PaperTree(props: PaperTreeProps) {
       const to = e.over.id in containers ? containers[activeC].length - 1 : containers[activeC].indexOf(String(e.over.id));
       if (from !== to && to >= 0) next = { ...containers, [activeC]: arrayMove(containers[activeC], from, to) };
     }
-    setContainers(next);
-    if (JSON.stringify(next) !== JSON.stringify(containersOf(tree))) props.onLayout(withContainers(tree, next));
+    commitMove(String(e.active.id), next);
   };
 
   const view = useMemo(() => withContainers(tree, containers), [tree, containers]);
@@ -160,6 +188,8 @@ export function PaperTree(props: PaperTreeProps) {
               <NodeHeader
                 node={section}
                 count={total}
+                selected={nodeSelection([...section.items, ...(section.subsections ?? []).flatMap((c) => c.items)].map((i) => i.item_id), props.selection)}
+                onSelectAll={(on) => toggleNode([...section.items, ...(section.subsections ?? []).flatMap((c) => c.items)].map((i) => i.item_id), on)}
                 collapsed={isCollapsed}
                 onToggle={() => setCollapsed((s) => { const n = new Set(s); n.has(section.id) ? n.delete(section.id) : n.add(section.id); return n; })}
                 onEdit={() => props.onEditNode(section)}
@@ -178,7 +208,7 @@ export function PaperTree(props: PaperTreeProps) {
               />
               {!isCollapsed && (
                 <>
-                  <Container node={section} {...props} view={view} numbers={numbers} moveTargets={moveTargets} activeId={activeId} />
+                  <Container node={section} {...props} onToggleSelect={toggleSelect} onMoveWith={moveWith} view={view} numbers={numbers} moveTargets={moveTargets} activeId={activeId} />
                   {(section.subsections ?? []).map((sub, ci) => {
                     const subCollapsed = collapsed.has(sub.id);
                     return (
@@ -187,6 +217,8 @@ export function PaperTree(props: PaperTreeProps) {
                           node={sub}
                           sub
                           count={sub.items.length}
+                          selected={nodeSelection(sub.items.map((i) => i.item_id), props.selection)}
+                          onSelectAll={(on) => toggleNode(sub.items.map((i) => i.item_id), on)}
                           collapsed={subCollapsed}
                           onToggle={() => setCollapsed((s) => { const n = new Set(s); n.has(sub.id) ? n.delete(sub.id) : n.add(sub.id); return n; })}
                           onEdit={() => props.onEditNode(sub)}
@@ -202,7 +234,7 @@ export function PaperTree(props: PaperTreeProps) {
                             </>
                           )}
                         />
-                        {!subCollapsed && <Container node={sub} inSub {...props} view={view} numbers={numbers} moveTargets={moveTargets} activeId={activeId} />}
+                        {!subCollapsed && <Container node={sub} inSub {...props} onToggleSelect={toggleSelect} onMoveWith={moveWith} view={view} numbers={numbers} moveTargets={moveTargets} activeId={activeId} />}
                       </div>
                     );
                   })}
@@ -225,11 +257,13 @@ export function PaperTree(props: PaperTreeProps) {
 }
 
 function NodeHeader({
-  node, count, collapsed, onToggle, onEdit, readOnly, sectional, sub = false, menu,
+  node, count, collapsed, onToggle, onEdit, readOnly, sectional, sub = false, menu, selected, onSelectAll,
 }: {
   node: TreeNode; count: number; collapsed: boolean; onToggle: () => void; onEdit: () => void; readOnly: boolean;
   sectional: boolean; sub?: boolean; menu: (close: () => void) => React.ReactNode;
+  selected: 'none' | 'some' | 'all'; onSelectAll: (on: boolean) => void;
 }) {
+  const chips = policyChips(node.settings);
   return (
     <div className={`au-node-head ${sub ? 'sub' : ''}`}>
       <button
@@ -241,21 +275,42 @@ function NodeHeader({
       >
         <Icon d={collapsed ? ICONS.chevronR : ICONS.chevronD} />
       </button>
+      {!readOnly && count > 0 && (
+        <input
+          type="checkbox"
+          className="au-check"
+          aria-label={`Select all questions in ${node.title || 'this part'}`}
+          checked={selected === 'all'}
+          ref={(el) => { if (el) el.indeterminate = selected === 'some'; }}
+          onChange={(e) => onSelectAll(e.target.checked)}
+        />
+      )}
       <button type="button" className="au-node-title" onClick={onEdit} title={`${node.title} — open settings`} style={sub ? { fontWeight: 500 } : undefined}>
         {node.title || 'Untitled'}
       </button>
       {sectional && !sub && <span className="text-xs text-mute tabular" title="Section time limit">{node.duration_seconds ? `${Math.round(node.duration_seconds / 60)} min` : 'no time'}</span>}
       <span className="text-xs text-mute tabular" aria-label={`${count} questions`}>{count}</span>
       {!readOnly && <Menu label={`Actions for ${node.title || 'section'}`} align="right">{menu}</Menu>}
+      {chips.length > 0 && (
+        <ul className="au-chips" aria-label={`Policies of ${node.title || 'this part'}`}>
+          {chips.map((c) => <li key={c.text} className="au-chip" title={c.title}>{c.text}</li>)}
+        </ul>
+      )}
     </div>
   );
 }
 
+const nodeSelection = (ids: string[], sel: Set<string>): 'none' | 'some' | 'all' => {
+  const n = ids.filter((i) => sel.has(i)).length;
+  return n === 0 ? 'none' : n === ids.length ? 'all' : 'some';
+};
+
 function Container({
-  node, view, numbers, moveTargets, activeId, inSub = false, ...props
+  node, view, numbers, moveTargets, activeId, inSub = false, onToggleSelect, onMoveWith, ...props
 }: PaperTreeProps & {
   node: TreeNode; view: Tree; numbers: Record<string, number>; moveTargets: { id: string; label: string }[];
-  activeId: string | null; inSub?: boolean;
+  activeId: string | null; inSub?: boolean; onToggleSelect: (itemId: string, shift: boolean) => void;
+  onMoveWith: (movedId: string, next: Tree) => void;
 }) {
   const current = allNodes(view).find((n) => n.id === node.id) ?? node;
   // Only empty containers are drop targets themselves; otherwise the rows decide the position
@@ -274,13 +329,17 @@ function Container({
             number={numbers[item.item_id]}
             inSub={inSub}
             selected={props.selectedQuestionId === item.question.id}
+            checked={props.selection.has(item.item_id)}
+            onCheck={(shift) => onToggleSelect(item.item_id, shift)}
+            onVariant={(key) => props.onVariant(item, key)}
+            inGroup={Boolean(item.question.group_id)}
             dragging={activeId === item.item_id}
             readOnly={props.readOnly}
             onSelect={() => props.onSelect(item.question.id)}
             actions={{
-              up: () => props.onLayout(shiftItem(view, item.item_id, -1)),
-              down: () => props.onLayout(shiftItem(view, item.item_id, 1)),
-              moveTo: (nodeId) => props.onLayout(moveItemTo(view, item.item_id, nodeId)),
+              up: () => onMoveWith(item.item_id, shiftItem(view, item.item_id, -1)),
+              down: () => onMoveWith(item.item_id, shiftItem(view, item.item_id, 1)),
+              moveTo: (nodeId) => onMoveWith(item.item_id, moveItemTo(view, item.item_id, nodeId)),
               pin: () => props.onPin(item),
               remove: () => props.onRemove(item),
               isFirst: current.items[0] === item,
@@ -301,11 +360,14 @@ interface RowActions {
 }
 
 function QuestionRow({
-  item, number, inSub, selected, dragging, readOnly, onSelect, actions,
+  item, number, inSub, selected, checked, onCheck, onVariant, inGroup, dragging, readOnly, onSelect, actions,
 }: {
-  item: TreeItem; number: number; inSub: boolean; selected: boolean; dragging: boolean; readOnly: boolean;
+  item: TreeItem; number: number; inSub: boolean; selected: boolean; checked: boolean; onCheck: (shift: boolean) => void;
+  onVariant: (key: string) => void; inGroup: boolean; dragging: boolean; readOnly: boolean;
   onSelect: () => void; actions: RowActions;
 }) {
+  const [variantDraft, setVariantDraft] = useState(item.variant_key ?? '');
+  useEffect(() => setVariantDraft(item.variant_key ?? ''), [item.variant_key]);
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: item.item_id, disabled: readOnly });
   const q = item.question;
   const text = q.title || (q.snippet ?? '').replace(/\s+/g, ' ').trim() || 'Untitled question';
@@ -323,6 +385,16 @@ function QuestionRow({
         aria-selected={selected}
       >
         {!readOnly && (
+          <input
+            type="checkbox"
+            className="au-check mt-[5px]"
+            aria-label={`Select question ${number}`}
+            checked={checked}
+            onChange={() => undefined}
+            onClick={(e) => onCheck(e.shiftKey)}
+          />
+        )}
+        {!readOnly && (
           <button type="button" className="au-handle" aria-label={`Reorder question ${number}. Space to lift, arrow keys to move.`} {...attributes} {...listeners}>
             <Icon d={ICONS.grip} />
           </button>
@@ -332,7 +404,9 @@ function QuestionRow({
           <span className="au-q-title">{text}</span>
           <span className="au-q-meta">
             <span title={QUESTION_TYPE_LABELS[q.type]}>{TYPE_SHORT[q.type]}</span>
-            {item.pin_position && <span title="Position is pinned when shuffling"><Icon d={ICONS.pin} size={11} /><span className="sr-only">Pinned</span></span>}
+            {item.pin_position && <span className="au-chip au-chip-pin" title="Pinned: always delivered, and kept at its position when shuffling"><Icon d={ICONS.pin} size={10} /> pinned</span>}
+            {item.variant_key && <span className="au-chip" title={`Variant key: questions sharing "${item.variant_key}" are alternatives; one is delivered`}>var {item.variant_key}</span>}
+            {inGroup && <span className="au-chip" title="Part of a passage group: these questions always stay together">passage</span>}
             {q.error_count > 0 && (
               <span className="au-errdot" title={`${q.error_count} problem${q.error_count === 1 ? '' : 's'} to fix`}>
                 <Icon d={ICONS.warn} size={11} />{q.error_count}<span className="sr-only"> problems to fix</span>
@@ -357,6 +431,10 @@ function QuestionRow({
           <button type="button" className="btn btn-sm" aria-pressed={item.pin_position} onClick={actions.pin} title="Keep this question at its position when the paper is shuffled">
             <Icon d={ICONS.pin} /> {item.pin_position ? 'Pinned' : 'Pin'}
           </button>
+          <form className="flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); onVariant(variantDraft.trim()); }}>
+            <input className="input !h-7 !w-24 !text-xs" aria-label="Variant key of this question" placeholder="Variant key" maxLength={40} value={variantDraft} onChange={(e) => setVariantDraft(e.target.value)} />
+            <button type="submit" className="btn btn-sm" disabled={variantDraft.trim() === (item.variant_key ?? '')}>Set</button>
+          </form>
           <button type="button" className="btn btn-sm btn-danger" onClick={actions.remove} title="Removes it from this paper; it stays in the question bank">Remove</button>
         </div>
       )}

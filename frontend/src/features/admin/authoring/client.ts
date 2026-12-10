@@ -1,6 +1,8 @@
 /** Typed wrappers around the admin authoring endpoints. */
 import { api } from '@/lib/api';
 import type {
+  Accommodation,
+  UserTemplate,
   Exam,
   ExamTemplate,
   PaperReport,
@@ -26,7 +28,29 @@ export const examApi = {
   summary: (id: string) => api.get<PaperReport>(`/api/admin/exams/${id}/summary`),
   publish: (id: string) => api.post<{ exam: Exam; version: number }>(`/api/admin/exams/${id}/publish`),
   unpublish: (id: string) => api.post<{ exam: Exam }>(`/api/admin/exams/${id}/unpublish`),
+  saveAsTemplate: (id: string, name: string, description: string) =>
+    api.post<UserTemplate>(`/api/admin/exams/${id}/save-as-template`, { name, description }),
+  userTemplates: () => api.get<{ templates: UserTemplate[] }>('/api/admin/exam-templates').then((r) => r.templates),
+  deleteTemplate: (id: string) => api.del<void>(`/api/admin/exam-templates/${id.replace(/^user:/, '')}`),
 };
+
+export interface AccommodationInput {
+  email?: string;
+  user_id?: string;
+  extra_seconds?: number;
+  note?: string;
+}
+
+export const accommodationApi = {
+  list: (examId: string) =>
+    api.get<{ results: Accommodation[] }>(`/api/admin/exams/${examId}/accommodations`).then((r) => r.results),
+  create: (examId: string, body: AccommodationInput) => api.post<Accommodation>(`/api/admin/exams/${examId}/accommodations`, body),
+  patch: (examId: string, id: string, body: { extra_seconds?: number; note?: string }) =>
+    api.patch<Accommodation>(`/api/admin/exams/${examId}/accommodations/${id}`, body),
+  remove: (examId: string, id: string) => api.del<void>(`/api/admin/exams/${examId}/accommodations/${id}`),
+};
+
+export type ItemBulkAction = 'move' | 'remove' | 'pin' | 'unpin' | 'set_variant';
 
 export interface LayoutPayload {
   sections: { id: string; items: string[]; subsections: { id: string; items: string[] }[] }[];
@@ -41,9 +65,13 @@ export const treeApi = {
   layout: (examId: string, layout: LayoutPayload) => api.post<Tree>(`/api/admin/exams/${examId}/layout`, layout),
   addItems: (examId: string, nodeId: string, questionIds: string[]) =>
     api.post<Tree>(`/api/admin/exams/${examId}/items`, { node_id: nodeId, question_ids: questionIds }),
-  patchItem: (examId: string, itemId: string, body: { pin_position: boolean }) =>
+  patchItem: (examId: string, itemId: string, body: { pin_position?: boolean; variant_key?: string }) =>
     api.patch<Tree>(`/api/admin/exams/${examId}/items/${itemId}`, body),
   removeItem: (examId: string, itemId: string) => api.del<Tree>(`/api/admin/exams/${examId}/items/${itemId}`),
+  bulkItems: (examId: string, body: { item_ids: string[]; action: ItemBulkAction; node_id?: string; variant_key?: string }) =>
+    api.post<{ action: string; count: number; tree: Tree }>(`/api/admin/exams/${examId}/items/bulk`, body),
+  duplicateItems: (examId: string, itemIds: string[]) =>
+    api.post<{ created_item_ids: string[]; tree: Tree }>(`/api/admin/exams/${examId}/items/duplicate`, { item_ids: itemIds }),
   createQuestion: (examId: string, nodeId: string, fields: Partial<EditableFields> & { type: string }) =>
     api.post<{ question: Question; tree: Tree }>(`/api/admin/exams/${examId}/questions`, { node_id: nodeId, ...fields }),
 };

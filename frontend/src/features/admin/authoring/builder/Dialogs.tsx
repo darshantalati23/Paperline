@@ -2,12 +2,14 @@
 import { useEffect, useState } from 'react';
 import { Dialog } from '@/components/Dialog';
 import { Checkbox, ErrorNotice, SelectField, TextField } from '@/components/ui';
-import { errorMessage } from '@/lib/api';
+import { ApiError, errorMessage } from '@/lib/api';
 import { QUESTION_TYPE_LABELS, type QuestionType } from '@/lib/types';
 import { questionApi } from '../client';
 import { TYPE_HINTS } from '../defaults';
 import { MarkdownField } from '../editor/MarkdownField';
 import type { QuestionBrief, TreeNode } from '../types';
+import { NodePolicyFields } from './NodePolicyFields';
+import { checkNodeForm, settingsErrors, toNodeForm, toSettings, type FieldKey, type NodeForm } from './policies';
 
 export const QUESTION_TYPES = Object.keys(QUESTION_TYPE_LABELS) as QuestionType[];
 
@@ -181,20 +183,25 @@ export function NodeDialog({
   const [title, setTitle] = useState('');
   const [instructions, setInstructions] = useState('');
   const [minutes, setMinutes] = useState('');
-  const [keepOrder, setKeepOrder] = useState(false);
+  const [form, setForm] = useState<NodeForm>(() => toNodeForm({}));
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nodeId = node?.id;
 
   useEffect(() => {
     if (!node) return;
     setTitle(node.title);
     setInstructions(node.instructions_md);
     setMinutes(node.duration_seconds ? String(Math.round(node.duration_seconds / 60)) : '');
-    setKeepOrder(node.settings?.shuffle === false);
+    setForm(toNodeForm(node.settings));
+    setFieldErrors({});
     setConfirmDelete(false);
     setError(null);
-  }, [node]);
+    // Re-initialise only when a different node is opened, not on every tree refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nodeId]);
 
   if (!node) return <Dialog open={false} onClose={onClose} title="Section">{null}</Dialog>;
   const isSection = node.kind === 'section';
@@ -207,27 +214,33 @@ export function NodeDialog({
       await fn();
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      const fe = e instanceof ApiError ? settingsErrors(e.details) : {};
+      setFieldErrors(fe);
+      setError(Object.keys(fe).length ? 'The server rejected some policies; see the highlighted rows.' : errorMessage(e));
     } finally {
       setBusy(false);
     }
   };
-  const save = () =>
-    run(() => {
-      const settings = { ...(node.settings ?? {}) } as Record<string, unknown>;
-      if (keepOrder) settings.shuffle = false;
-      else delete settings.shuffle;
-      const body: Record<string, unknown> = { title: title.trim() || 'Untitled', instructions_md: instructions, settings };
+  const save = () => {
+    const local = checkNodeForm(form);
+    setFieldErrors(local);
+    if (Object.keys(local).length) {
+      setError('Fix the highlighted policy rows first.');
+      return Promise.resolve();
+    }
+    return run(() => {
+      const body: Record<string, unknown> = { title: title.trim() || 'Untitled', instructions_md: instructions, settings: toSettings(form) };
       if (isSection && sectional) body.duration_seconds = minutes ? Math.round(Number(minutes) * 60) : null;
       return onSave(node.id, body);
     });
+  };
 
   return (
     <Dialog
       open
       onClose={onClose}
       title={isSection ? 'Section settings' : 'Subsection settings'}
-      width={620}
+      width={700}
       footer={
         confirmDelete ? (
           <>
@@ -241,7 +254,7 @@ export function NodeDialog({
           <>
             <button type="button" className="btn btn-danger mr-auto" onClick={() => setConfirmDelete(true)}>Delete…</button>
             <button type="button" className="btn" onClick={onClose}>Cancel</button>
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>Save</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
           </>
         )
       }
@@ -260,8 +273,14 @@ export function NodeDialog({
             onChange={(e) => setMinutes(e.target.value)}
           />
         )}
-        <MarkdownField label="Instructions shown before this part (optional)" rows={4} value={instructions} onChange={setInstructions} />
-        <Checkbox label="Keep questions in authored order" hint="Questions are not shuffled within this part." checked={keepOrder} onChange={setKeepOrder} />
+        <MarkdownField label="Instructions shown before this part (optional)" rows={3} value={instructions} onChange={setInstructions} />
+        <NodePolicyFields
+          form={form}
+          errors={fieldErrors}
+          isSection={isSection}
+          parentLabel={isSection ? 'the examination' : 'the section or examination'}
+          onChange={(patch) => { setForm((f) => ({ ...f, ...patch })); setFieldErrors({}); }}
+        />
         {error && <ErrorNotice message={error} />}
       </div>
     </Dialog>
