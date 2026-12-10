@@ -12,6 +12,9 @@ import { scheduleBrief } from '../timing';
 import type { Exam } from '../types';
 import { NewExamDialog } from './NewExamDialog';
 
+/** Columns hidden on phones so title, status and actions fit without sideways scrolling. */
+const SECONDARY = 'hidden md:table-cell';
+
 const STATUS_TAG: Record<Exam['status'], string> = { draft: 'tag-warning', published: 'tag-forest', closed: '' };
 
 export default function ExamListPage() {
@@ -69,26 +72,27 @@ export default function ExamListPage() {
               <tr>
                 <th scope="col">Title</th>
                 <th scope="col">Status</th>
-                <th scope="col">Timing</th>
-                <th scope="col" className="num">Questions</th>
-                <th scope="col" className="num">In progress</th>
-                <th scope="col" className="num">Submitted</th>
-                <th scope="col">Updated</th>
+                <th scope="col" className={SECONDARY}>Timing</th>
+                <th scope="col" className={`num ${SECONDARY}`}>Questions</th>
+                <th scope="col" className={`num ${SECONDARY}`}>In progress</th>
+                <th scope="col" className={`num ${SECONDARY}`}>Submitted</th>
+                <th scope="col" className={SECONDARY}>Updated</th>
                 <th scope="col"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               {data?.map((e) => (
                 <tr key={e.id}>
-                  <td className="min-w-[180px] font-medium"><Link to={`/admin/exams/${e.id}/build`}>{e.title}</Link></td>
+                  <td className="font-medium md:min-w-[180px]"><Link to={`/admin/exams/${e.id}/build`}>{e.title}</Link></td>
                   <td><span className={`tag ${STATUS_TAG[e.status]}`}>{e.status}</span></td>
-                  <td className="min-w-[200px] text-soft">{scheduleBrief(e)}</td>
-                  <td className="num">{e.counts.questions ?? 0}</td>
-                  <td className="num">{e.counts.in_progress ?? 0}</td>
-                  <td className="num">{e.counts.submitted ?? 0}</td>
-                  <td className="whitespace-nowrap text-soft">{formatDateTime(e.updated_at)}</td>
+                  <td className={`min-w-[200px] text-soft ${SECONDARY}`}>{scheduleBrief(e)}</td>
+                  <td className={`num ${SECONDARY}`}>{e.counts.questions ?? 0}</td>
+                  <td className={`num ${SECONDARY}`}>{e.counts.in_progress ?? 0}</td>
+                  <td className={`num ${SECONDARY}`}>{e.counts.submitted ?? 0}</td>
+                  <td className={`whitespace-nowrap text-soft ${SECONDARY}`}>{formatDateTime(e.updated_at)}</td>
                   <td>
-                    <div className="flex justify-end gap-1">
+                    {/* Stacked on phones so every action stays visible without sideways scrolling. */}
+                    <div className="flex flex-col items-stretch gap-1 md:flex-row md:justify-end">
                       <Link className="btn btn-sm no-underline" to={`/admin/exams/${e.id}/build`} aria-label={`Open ${e.title}`}>Open</Link>
                       <button type="button" className="btn btn-sm" onClick={() => void duplicate(e)} aria-label={`Duplicate ${e.title}`}>Duplicate</button>
                       {e.status === 'draft' && !e.counts.attempts && (
