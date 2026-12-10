@@ -37,6 +37,15 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
+def _format_hint(q) -> str | None:
+    if q.type != "numerical":
+        return None
+    try:
+        return grading.answer_format_hint(q.answer_key or {})
+    except Exception:  # an invalid draft key: no hint rather than a failed preview
+        return None
+
+
 def _question_entry(item, strict: bool) -> dict:
     q = item.question
     strategy, params = resolved_grading(q)
@@ -58,6 +67,9 @@ def _question_entry(item, strict: bool) -> dict:
         "difficulty": q.difficulty,
         "topics": list(q.topics or []),
         "estimated_time_seconds": q.estimated_time_seconds,
+        # Student-safe precision instruction ("Give your answer to 3 significant
+        # figures."), computed here because the answer key never leaves the snapshot.
+        "answer_format_hint": _format_hint(q),
         "shuffle_options": q.shuffle_options,
         "pin_position": item.pin_position,
         "variant_key": item.variant_key or "",
@@ -322,7 +334,10 @@ def build_paper(view: dict, ordering: dict) -> dict:
             "number": number,
             "type": q["type"],
             "content_md": q["content_md"],
-            "definition": _present_definition(q, ordering.get("options", {}).get(key)),
+            "definition": {
+                **_present_definition(q, ordering.get("options", {}).get(key)),
+                **({"answer_format_hint": q["answer_format_hint"]} if q.get("answer_format_hint") else {}),
+            },
             "marking_summary": q["marking_summary"],
             "max_score": q["max_score"],
             "min_score": q["min_score"],
