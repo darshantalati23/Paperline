@@ -87,6 +87,10 @@ Node policies (`SectionNode.settings`, validated by `NodePolicies`):
 
 ## 3. Attempts
 
+* Event kinds for V2 (heartbeat, focus, fullscreen, pause, deadline
+  adjustment, section selection, question timer, announcements, instructions/
+  calculator close) already exist in `integrity.EventKind` (migration 0003);
+  record them with `apps.integrity.services.record_event`.
 * `Attempt.number` (1-based per exam+user); constraint: one `in_progress`
   attempt per (exam, user) (partial unique index); `UniqueConstraint(exam,
   user, number)`. Existing rows get `number = 1` in the migration.
@@ -111,10 +115,13 @@ Node policies (`SectionNode.settings`, validated by `NodePolicies`):
 
 ## 4. Results
 
-* `Attempt.grading_status`: `pending | graded | error`. A question that raises
-  during grading is stored with `status = "error"` (no score classification),
-  the attempt becomes `error`, an `AuditLog` entry `grading.error` is written,
-  and admins can retry. Releases are refused while any counted attempt is
+* Grading status `pending | graded | error` per attempt is stored by the
+  **results** module (its own model; the attempts app's existing
+  `graded_at/total_score*` columns stay as the current-score cache) and read
+  through `apps.results.services.grading_status(attempt)`. A question that
+  raises during grading is stored with `status = "error"` (no score
+  classification), the attempt becomes `error`, an `AuditLog` entry
+  `grading.error` is written, and admins can retry. Releases are refused while any counted attempt is
   `error` or `pending`.
 * Grade history is immutable: every grading or regrade creates a `GradeRun`;
   previous per-question results are preserved (never deleted). Current results
