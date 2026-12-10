@@ -91,7 +91,8 @@ def serialize_exam(exam: Exam, counts: dict | None = None) -> dict:
 def get_exam(pk, *, lock: bool = False) -> Exam:
     qs = Exam.objects.select_related("published_version")
     if lock:
-        qs = qs.select_for_update()
+        # Lock only the exam row; the nullable published_version join cannot be locked.
+        qs = qs.select_for_update(of=("self",))
     exam = qs.filter(pk=pk).first()
     if exam is None:
         raise not_found("Examination not found.")
