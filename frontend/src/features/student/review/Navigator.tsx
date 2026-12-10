@@ -1,65 +1,54 @@
-import type { Classification, ReviewQuestion } from '../api';
+import type { Classification } from '../api';
 import { CLASSIFICATION_LABEL } from '../labels';
-
-export type Filter = 'all' | Classification | 'marked';
-
-export const FILTERS: { id: Filter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'correct', label: 'Correct' },
-  { id: 'partial', label: 'Partial' },
-  { id: 'incorrect', label: 'Incorrect' },
-  { id: 'unanswered', label: 'Unanswered' },
-  { id: 'marked', label: 'Marked' },
-];
+import { SOLUTION_FILTERS, filterAvailable, type SolutionFilter } from '../results/derive';
 
 /** Single letter shown next to each number so colour is never the only signal. */
 const CODE: Record<Classification, string> = { correct: 'C', partial: 'P', incorrect: 'W', unanswered: 'U' };
 
-export function matches(q: ReviewQuestion, f: Filter) {
-  return f === 'all' || (f === 'marked' ? q.response.marked_for_review : q.classification === f);
+export interface NavItem {
+  key: string;
+  number: number;
+  classification: Classification | null | undefined;
+  marked: boolean;
 }
 
 export function FilterBar({
-  questions,
+  counts,
   filter,
   onChange,
+  haveAnalytics,
+  haveResponses,
 }: {
-  questions: ReviewQuestion[];
-  filter: Filter;
-  onChange: (f: Filter) => void;
+  counts: Record<SolutionFilter, number>;
+  filter: SolutionFilter;
+  onChange: (f: SolutionFilter) => void;
+  haveAnalytics: boolean;
+  haveResponses: boolean;
 }) {
   return (
     <div role="group" aria-label="Filter questions" className="stu-filters">
-      {FILTERS.map((f) => {
-        const count = questions.filter((q) => matches(q, f.id)).length;
-        return (
-          <button
-            key={f.id}
-            type="button"
-            className="stu-filter"
-            aria-pressed={filter === f.id}
-            onClick={() => onChange(f.id)}
-          >
-            {f.label} <span className="tabular">{count}</span>
-          </button>
-        );
-      })}
+      {SOLUTION_FILTERS.filter((f) => filterAvailable(f.id, haveAnalytics, haveResponses)).map((f) => (
+        <button key={f.id} type="button" className="stu-filter" aria-pressed={filter === f.id} onClick={() => onChange(f.id)}>
+          {f.label} <span className="tabular">{counts[f.id]}</span>
+        </button>
+      ))}
     </div>
   );
 }
 
-export function Navigator({ questions, visible }: { questions: ReviewQuestion[]; visible: Set<string> }) {
+export function Navigator({ items, visible }: { items: NavItem[]; visible: Set<string> }) {
   return (
     <nav aria-label="Question navigator" className="stu-nav">
       <ol className="stu-nav-grid">
-        {questions.map((q) => {
+        {items.map((q) => {
           const shown = visible.has(q.key);
-          const label = `Question ${q.number}, ${CLASSIFICATION_LABEL[q.classification]}${q.response.marked_for_review ? ', marked for review' : ''}`;
+          const cls = q.classification ?? undefined;
+          const label = `Question ${q.number}${cls ? `, ${CLASSIFICATION_LABEL[cls]}` : ''}${q.marked ? ', marked for review' : ''}`;
           return (
             <li key={q.key}>
               <a
                 href={`#q-${q.key}`}
-                className={`stu-nav-item stu-c-${q.classification}`}
+                className={`stu-nav-item ${cls ? `stu-c-${cls}` : ''}`}
                 data-dim={!shown || undefined}
                 aria-label={label}
                 title={label}
@@ -73,7 +62,7 @@ export function Navigator({ questions, visible }: { questions: ReviewQuestion[];
                 }}
               >
                 <span className="tabular">{q.number}</span>
-                <span className="stu-nav-code" aria-hidden="true">{CODE[q.classification]}{q.response.marked_for_review ? '*' : ''}</span>
+                {cls && <span className="stu-nav-code" aria-hidden="true">{CODE[cls]}{q.marked ? '*' : ''}</span>}
               </a>
             </li>
           );

@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import { pluralize, formatScore } from '@/lib/format';
 import type { CatalogueExam } from '../api';
-import { durationText, relativeDuration, scheduleLines } from '../labels';
+import { attemptLimitText, attemptsUsedText, durationText, relativeDuration, retakeBlockedText, scheduleLines } from '../labels';
 
 /** What the student can currently see about their results for an exam. */
 function ResultAvailability({ exam }: { exam: CatalogueExam }) {
@@ -24,14 +24,24 @@ function Action({ exam }: { exam: CatalogueExam }) {
     );
   }
   if (exam.availability === 'completed' && attempt) {
-    return exam.results.scores_released ? (
-      <Link className="btn btn-primary" to={`/results/${attempt.id}`} aria-label={`View result for ${exam.title}`}>
-        View result
-      </Link>
-    ) : (
-      <Link className="btn" to={`/attempt/${attempt.id}/receipt`} aria-label={`View receipt for ${exam.title}`}>
-        View receipt
-      </Link>
+    const next = (exam.attempts?.used ?? attempt.number ?? 1) + 1;
+    return (
+      <>
+        {exam.attempts?.can_retake && (
+          <Link className="btn btn-primary" to={`/exams/${exam.id}`} aria-label={`Start attempt ${next} of ${exam.title}`}>
+            Start attempt {next}
+          </Link>
+        )}
+        {exam.results.scores_released ? (
+          <Link className={exam.attempts?.can_retake ? 'btn' : 'btn btn-primary'} to={`/results/${attempt.id}`} aria-label={`View result for ${exam.title}`}>
+            View result
+          </Link>
+        ) : (
+          <Link className="btn" to={`/attempt/${attempt.id}/receipt`} aria-label={`View receipt for ${exam.title}`}>
+            View receipt
+          </Link>
+        )}
+      </>
     );
   }
   return (
@@ -73,7 +83,16 @@ export function ExamRow({ exam, now }: { exam: CatalogueExam; now: number | null
           <span className="stu-meta-item">{durationText(exam)}</span>
           {exam.sectional_timing && <span className="stu-meta-item">Timed by section</span>}
           <ResultAvailability exam={exam} />
+          {exam.attempts && (exam.attempts.max !== 1 || exam.attempts.used > 1) && (
+            <span className="stu-meta-item">Attempts: {attemptsUsedText(exam.attempts)}</span>
+          )}
         </p>
+        {exam.attempts && exam.availability === 'completed' && !exam.attempts.can_retake && exam.attempts.max !== 1 && exam.attempts.retake_blocked_reason && (
+          <p className="stu-schedule">{retakeBlockedText(exam.attempts.retake_blocked_reason)}</p>
+        )}
+        {exam.attempts?.can_retake && (
+          <p className="stu-schedule">You may attempt this again ({attemptLimitText(exam.attempts.max)} allowed; your {exam.attempts.ranking === 'highest' ? 'highest-scoring' : exam.attempts.ranking} attempt counts for ranking).</p>
+        )}
         {lines.length > 0 && (
           <p className="stu-schedule tabular">
             {lines.map((l) => (

@@ -2,8 +2,10 @@
 import { api, ApiError, request } from '@/lib/api';
 import { invalidateCatalogue } from '../authoring/catalogue';
 import type {
-  AttemptEvent, AttemptResult, CommitResult, ExamBrief, ExamResults, ImportJob, MonitorData,
-  Params, Preset, ReleaseState, SampleQuestion, StrategyInfo, TargetTree, ValidationResult,
+  Adjustment, Announcement, AnalyticsSummary, Appeal, AppealList, AppealStatus, AttemptEvent, AttemptGradeHistory,
+  AttemptResult, AttemptTiming, CommitResult, ExamBrief, ExamResults, GradeRuns, GradingIssues, ImportJob, IncidentsData,
+  ItemAnalysis, MonitorData, Params, Preset, QuestionDetail, RegradePreview, ReleaseBody, ReleaseState, RetryResult,
+  SampleQuestion, StrategyInfo, TargetTree, ValidationResult,
 } from './types';
 
 const G = '/api/admin/grading';
@@ -83,19 +85,60 @@ export const examApi = {
   tree: (id: string) => api.get<TargetTree>(`/api/admin/exams/${id}/tree`),
 };
 
+const A = '/api/admin';
+
 export const liveApi = {
-  monitor: (id: string, signal?: AbortSignal) => api.get<MonitorData>(`/api/admin/exams/${id}/monitor`, signal),
+  monitor: (id: string, signal?: AbortSignal, status?: string) =>
+    api.get<MonitorData>(`${A}/exams/${id}/monitor${status ? `?status=${encodeURIComponent(status)}` : ''}`, signal),
   close: (id: string) =>
-    api.post<{ status: string; closed_at: string | null; finalised_attempts: number }>(`/api/admin/exams/${id}/close`),
+    api.post<{ status: string; closed_at: string | null; finalised_attempts: number }>(`${A}/exams/${id}/close`),
   forceSubmit: (attemptId: string) =>
-    api.post<{ attempt_id: string; status: string; submit_reason: string }>(`/api/admin/attempts/${attemptId}/force-submit`),
+    api.post<{ attempt_id: string; status: string; submit_reason: string }>(`${A}/attempts/${attemptId}/force-submit`),
+  bulkForceSubmit: (examId: string, attemptIds: string[]) =>
+    api.post<{ submitted: { attempt_id: string; status: string; submit_reason: string }[]; skipped: { attempt_id: string; reason: string }[] }>(
+      `${A}/exams/${examId}/force-submit`, { attempt_ids: attemptIds }),
+  timing: (attemptId: string) => api.get<AttemptTiming>(`${A}/attempts/${attemptId}/timing`),
+  pause: (attemptId: string, reason: string) => api.post<AttemptTiming>(`${A}/attempts/${attemptId}/pause`, { reason }),
+  resume: (attemptId: string, reason: string) => api.post<AttemptTiming>(`${A}/attempts/${attemptId}/resume`, { reason }),
+  adjustDeadline: (attemptId: string, body: { extra_seconds?: number; deadline_at?: string; reason: string }) =>
+    api.post<AttemptTiming>(`${A}/attempts/${attemptId}/adjust-deadline`, body),
+  announcements: (examId: string) => api.get<{ announcements: Announcement[] }>(`${A}/exams/${examId}/announcements`),
+  announce: (examId: string, message: string) => api.post<Announcement>(`${A}/exams/${examId}/announcements`, { message }),
+  incidents: (examId: string, attemptId?: string) =>
+    api.get<IncidentsData>(`${A}/exams/${examId}/incidents${attemptId ? `?attempt_id=${attemptId}` : ''}`),
   events: (attemptId: string) =>
     api.get<{ attempt: { id: string; student: string; status: string }; events: AttemptEvent[] }>(
-      `/api/admin/attempts/${attemptId}/events`,
+      `${A}/attempts/${attemptId}/events`,
     ),
-  results: (id: string, signal?: AbortSignal) => api.get<ExamResults>(`/api/admin/exams/${id}/results`, signal),
-  release: (id: string, body: { scores?: boolean; solutions?: boolean }) =>
-    api.post<ReleaseState>(`/api/admin/exams/${id}/release`, body),
-  csvUrl: (id: string) => `/api/admin/exams/${id}/results.csv`,
-  attemptResult: (attemptId: string) => api.get<AttemptResult>(`/api/admin/attempts/${attemptId}/result`),
+  results: (id: string, signal?: AbortSignal) => api.get<ExamResults>(`${A}/exams/${id}/results`, signal),
+  releaseState: (id: string) => api.get<ReleaseState>(`${A}/exams/${id}/release`),
+  release: (id: string, body: ReleaseBody | { scores?: boolean; solutions?: boolean }) =>
+    api.post<ReleaseState>(`${A}/exams/${id}/release`, body),
+  csvUrl: (id: string) => `${A}/exams/${id}/results.csv`,
+  attemptResult: (attemptId: string) => api.get<AttemptResult>(`${A}/attempts/${attemptId}/result`),
+};
+
+export const gradingOpsApi = {
+  issues: (examId: string) => api.get<GradingIssues>(`${A}/exams/${examId}/grading-issues`),
+  retryAll: (examId: string, reason?: string) => api.post<RetryResult>(`${A}/exams/${examId}/regrade-errors`, { reason: reason ?? '' }),
+  retryAttempt: (attemptId: string, reason?: string) => api.post<RetryResult>(`${A}/attempts/${attemptId}/retry-grading`, { reason: reason ?? '' }),
+  runs: (examId: string) => api.get<GradeRuns>(`${A}/exams/${examId}/grade-runs`),
+  history: (attemptId: string) => api.get<AttemptGradeHistory>(`${A}/attempts/${attemptId}/grade-history`),
+  preview: (examId: string, adjustments: Adjustment[], reason: string) =>
+    api.post<RegradePreview>(`${A}/exams/${examId}/regrade/preview`, { adjustments, reason }),
+  apply: (examId: string, adjustments: Adjustment[], reason: string, previewToken: string) =>
+    api.post<{ run: GradeRuns['current_run']; summary: RegradePreview['summary']; preview_token: string }>(
+      `${A}/exams/${examId}/regrade/apply`, { adjustments, reason, preview_token: previewToken }),
+  appeals: (examId: string, status?: string) =>
+    api.get<AppealList>(`${A}/exams/${examId}/appeals${status ? `?status=${status}` : ''}`),
+  updateAppeal: (id: string, body: { status?: AppealStatus; admin_response?: string; regrade_run_id?: string | null }) =>
+    api.patch<Appeal>(`${A}/appeals/${id}`, body),
+  question: (id: string) => api.get<QuestionDetail>(`${A}/questions/${id}`),
+};
+
+export const analyticsApi = {
+  summary: (examId: string, passMark?: string, signal?: AbortSignal) =>
+    api.get<AnalyticsSummary>(`${A}/analytics/exams/${examId}/summary${passMark ? `?pass_mark=${encodeURIComponent(passMark)}` : ''}`, signal),
+  items: (examId: string, signal?: AbortSignal) => api.get<ItemAnalysis>(`${A}/analytics/exams/${examId}/items`, signal),
+  itemsCsvUrl: (examId: string) => `${A}/analytics/exams/${examId}/items.csv`,
 };
