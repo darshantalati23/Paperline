@@ -315,8 +315,14 @@ def item_analysis(exam_id) -> dict:
 def _responses(q: dict, live: list[tuple]) -> dict:
     qtype = q.get("type")
     if qtype in ("mcq", "msq", "true_false"):
-        options = (q.get("definition") or {}).get("options") or []
-        correct = set((q.get("answer_key") or {}).get("correct") or [])
+        key = q.get("answer_key") or {}
+        if qtype == "true_false":
+            # True/false keys are a boolean ({"correct": true}), not a list of option ids.
+            options = [{"id": "true", "content_md": "True"}, {"id": "false", "content_md": "False"}]
+            correct = {"true" if key.get("correct") else "false"}
+        else:
+            options = (q.get("definition") or {}).get("options") or []
+            correct = set(key.get("correct") or [])
         per_option = Counter()
         combos = Counter()
         for _, r in live:

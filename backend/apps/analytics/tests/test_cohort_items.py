@@ -353,3 +353,19 @@ def test_query_counts_do_not_grow_with_participants(ten, admin, django_assert_ma
         assert client.get(f"/api/admin/exams/{built.exam.id}/incidents").status_code == 200
     with django_assert_max_num_queries(25):
         assert client.get(f"/api/admin/exams/{built.exam.id}/monitor").status_code == 200
+
+
+def test_true_false_items_do_not_crash_distribution():
+    """Regression: true/false answer keys are booleans, not option-id lists."""
+    from types import SimpleNamespace
+
+    from apps.analytics.item import _responses
+
+    q = {"type": "true_false", "definition": {}, "answer_key": {"correct": True}}
+    live = [(None, SimpleNamespace(payload={"value": True}, attempted=True)),
+            (None, SimpleNamespace(payload={"value": False}, attempted=True)),
+            (None, SimpleNamespace(payload=None, attempted=False))]
+    out = _responses(q, live)
+    by_id = {o["id"]: o for o in out["response_distribution"]["options"]}
+    assert by_id["true"]["is_correct"] is True and by_id["true"]["selected"] == 1
+    assert by_id["false"]["is_correct"] is False and by_id["false"]["selected"] == 1
