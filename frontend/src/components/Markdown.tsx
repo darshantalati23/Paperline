@@ -1,4 +1,5 @@
 import { memo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
@@ -46,29 +47,34 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
       >
         <img src={src} alt={alt} loading="lazy" />
       </button>
-      <Dialog open={open} onClose={() => setOpen(false)} title={alt || 'Image'} width={1100}>
-        <div className="flex items-center gap-2 pb-2">
-          <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
-            Zoom out
-          </button>
-          <span className="tabular text-sm text-soft" aria-live="polite">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.min(4, z + 0.25))}>
-            Zoom in
-          </button>
-          <button type="button" className="btn btn-sm btn-quiet" onClick={() => setZoom(1)}>
-            Fit
-          </button>
-        </div>
-        <div className="pl-zoom-stage">
-          <img
-            src={src}
-            alt={alt}
-            style={zoom === 1 ? { maxWidth: '100%' } : { width: `${zoom * 100}%`, maxWidth: 'none' }}
-          />
-        </div>
-      </Dialog>
+      {/* Portalled to <body>: the trigger sits inside a Markdown <p>, where a
+          <dialog> element would be invalid DOM nesting. */}
+      {createPortal(
+        <Dialog open={open} onClose={() => setOpen(false)} title={alt || 'Image'} width={1100}>
+          <div className="flex items-center gap-2 pb-2">
+            <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
+              Zoom out
+            </button>
+            <span className="tabular text-sm text-soft" aria-live="polite">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button type="button" className="btn btn-sm" onClick={() => setZoom((z) => Math.min(4, z + 0.25))}>
+              Zoom in
+            </button>
+            <button type="button" className="btn btn-sm btn-quiet" onClick={() => setZoom(1)}>
+              Fit
+            </button>
+          </div>
+          <div className="pl-zoom-stage">
+            <img
+              src={src}
+              alt={alt}
+              style={zoom === 1 ? { maxWidth: '100%' } : { width: `${zoom * 100}%`, maxWidth: 'none' }}
+            />
+          </div>
+        </Dialog>,
+        document.body,
+      )}
     </>
   );
 }
