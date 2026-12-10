@@ -346,7 +346,7 @@ export default function ExamBuilderPage() {
                     <button type="button" className="btn" onClick={() => setBankTarget((tree.sections[0].subsections?.[0] ?? tree.sections[0]).id)}>Add from bank</button>
                   </div>
                 )}
-                {isNarrow() && <button type="button" className="btn btn-sm mt-3 au-drawer-btn" onClick={() => setTreeOpen(true)}>Show paper outline</button>}
+                {isNarrow() && !treeOpen && <button type="button" className="btn btn-sm mt-3 au-drawer-btn" onClick={() => setTreeOpen(true)}>Show paper outline</button>}
               </div>
             ) : draft.loading || !draft.fields ? (
               <Loading label="Loading question…" />

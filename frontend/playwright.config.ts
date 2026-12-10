@@ -35,7 +35,7 @@ export default defineConfig({
     // Resets the e2e database, migrates, seeds demo data, then serves Django.
     command: 'node e2e/serve.mjs',
     url: `${E2E_BASE_URL}/api/health`,
-    reuseExistingServer: false,
+    reuseExistingServer: Boolean(process.env.PW_REUSE_SERVER),
     timeout: 180_000,
     env: E2E_ENV,
   },

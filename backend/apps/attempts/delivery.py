@@ -202,6 +202,29 @@ def best_of_groups(attempt) -> list[dict]:
     return [g for g in scoring_groups(attempt) if g["best_of"] is not None]
 
 
+def limit_groups(attempt) -> list[dict]:
+    """Nodes whose delivered questions cap the *maximum* marks, innermost first.
+
+    ``{"keys": [...], "count": N, "node_id": id}`` for every delivered node with a
+    ``response_limit`` (either mode): the node contributes at most its ``count``
+    largest question maxima. Subsection groups come before their section's group
+    so a caller can apply them in order (see ``attempt_max_score``)."""
+    snapshot = attempt.exam_version.snapshot
+    nodes = {s["id"]: s for s in snapshot["sections"]}
+    groups: list[dict] = []
+    for s_order in _live_sections(snapshot, attempt.ordering, _selection_or_none(attempt)):
+        node = nodes[s_order["id"]]
+        subs = {sub["id"]: sub for sub in node.get("subsections", [])}
+        for sub_order in s_order["subsections"]:
+            sub_limit = _limit((subs.get(sub_order["id"]) or {}).get("settings"))
+            if sub_limit and sub_order["items"]:
+                groups.append({"keys": list(sub_order["items"]), "count": sub_limit["count"], "node_id": sub_order["id"]})
+        limit = _limit(node.get("settings"))
+        if limit:
+            groups.append({"keys": _section_keys(s_order), "count": limit["count"], "node_id": s_order["id"]})
+    return groups
+
+
 def attempt_max_score(attempt) -> Fraction:
     """Exact maximum marks of this attempt (see module docstring for the rules)."""
     snapshot = attempt.exam_version.snapshot
@@ -249,6 +272,7 @@ def node_keys(ordering: dict) -> dict[str, list[str]]:
 __all__ = [
     "attempt_max_score",
     "best_of_groups",
+    "limit_groups",
     "delivered_keys",
     "scoring_groups",
     "selected_sections",

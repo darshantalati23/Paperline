@@ -28,12 +28,15 @@ export function useHeartbeat(opts: Options) {
     latest.current = opts;
   });
   const { api, enabled } = opts;
+  // The earliest time the server accepts the next beat. It outlives the effect below: re-running the effect
+  // (for example when the console state is reloaded) must not send an immediate second beat and earn a 429.
+  const gate = useRef(0);
 
   useEffect(() => {
     if (!enabled) return;
     let disposed = false;
     let inflight = false;
-    let nextAllowed = 0;
+    let nextAllowed = gate.current;
     let timer: number | null = null;
     let timerAt = Infinity;
 
@@ -57,7 +60,8 @@ export function useHeartbeat(opts: Options) {
       }
       inflight = true;
       const sentAt = Date.now();
-      nextAllowed = sentAt + HEARTBEAT_INTERVAL_MS + 250; // never sooner than the server's rate limit
+      nextAllowed = sentAt + HEARTBEAT_INTERVAL_MS + 250;
+      gate.current = nextAllowed; // never sooner than the server's rate limit
       try {
         const res: HeartbeatResult = await api.heartbeat({
           visible: document.visibilityState === 'visible',
@@ -71,6 +75,7 @@ export function useHeartbeat(opts: Options) {
         if (err instanceof ApiError && err.code === 'heartbeat_rate_limited') {
           const wait = Number((err.details as { retry_after_seconds?: number } | undefined)?.retry_after_seconds);
           nextAllowed = Date.now() + (Number.isFinite(wait) && wait > 0 ? wait * 1000 + 250 : HEARTBEAT_INTERVAL_MS);
+          gate.current = nextAllowed;
           plan(nextAllowed);
         } else if (err instanceof ApiError && err.code === 'session_superseded') {
           latest.current.onSuperseded();
@@ -90,7 +95,7 @@ export function useHeartbeat(opts: Options) {
     window.addEventListener('focus', soon);
     window.addEventListener('blur', soon);
     window.addEventListener('online', soon);
-    plan(Date.now()); // first beat now
+    plan(Math.max(Date.now(), nextAllowed)); // first beat now (or when the server will take it)
     return () => {
       disposed = true;
       if (timer !== null) window.clearTimeout(timer);

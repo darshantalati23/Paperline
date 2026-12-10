@@ -14,6 +14,9 @@ export const E2E_ENV: Record<string, string> = {
   DJANGO_CSRF_TRUSTED_ORIGINS: E2E_BASE_URL,
   PAPERLINE_MEDIA_ROOT: path.join(backendDir, 'media-e2e'),
   PYTHONIOENCODING: 'utf-8',
+  // runserver starts a thread per request; with persistent connections each thread would keep its own
+  // PostgreSQL connection open and a long run exhausts max_connections ("too many clients").
+  DB_CONN_MAX_AGE: '0',
 };
 
 /** Demonstration accounts created by `manage.py seed_demo --profile local-demo` (password 1234). */

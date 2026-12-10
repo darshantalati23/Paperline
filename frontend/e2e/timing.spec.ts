@@ -19,7 +19,7 @@ import {
 test('global synchronised exam: start window, shared deadline and auto-submit at expiry', async ({ browser }) => {
   const admin = await (await browser.newContext()).newPage();
   await login(admin, ADMIN.email, ADMIN.password);
-  const opensAt = isoFromNow(6);
+  const opensAt = isoFromNow(15); // logins take ~2 s each (password hashing), so leave room before the start
   const examId = await createPublishedExam(admin, {
     title: uniqueName('E2E global'),
     settings: { timing_mode: 'global', opens_at: opensAt, duration_seconds: 60, late_entry_seconds: 30 },

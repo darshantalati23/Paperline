@@ -67,6 +67,13 @@ def delivered_sequence(attempt: Attempt) -> list[str]:
     return sequence
 
 
+def limit_groups(attempt: Attempt) -> list[dict]:
+    d = _delivery()
+    if d is not None and hasattr(d, "limit_groups"):
+        return list(d.limit_groups(attempt))
+    return []
+
+
 def scoring_groups(attempt: Attempt) -> list[dict]:
     d = _delivery()
     if d is not None and hasattr(d, "scoring_groups"):
@@ -186,8 +193,24 @@ def compute_grade(attempt: Attempt, effective: dict | None = None, *, spent: dic
     _apply_best_of(comp.rows, scoring_groups(attempt))
     counted = [r for r in comp.rows if r.status == ResultStatus.GRADED and r.counted]
     comp.total = sum((r.score for r in counted), Fraction(0))
-    comp.maximum = sum((r.max_score for r in counted), Fraction(0))
+    comp.maximum = _capped_maximum(counted, limit_groups(attempt))
     return comp
+
+
+def _capped_maximum(counted: list[Row], groups: list[dict]) -> Fraction:
+    """Sum of the counted maxima where each limited node contributes only its ``count`` largest
+    (the same rule as ``attempts.delivery.attempt_max_score``; subsection groups come first).
+    Without it an "answer at most N" section would inflate the denominator with questions nobody may answer."""
+    by_key = {r.key: r for r in counted}
+    excluded: set[str] = set()
+    for group in groups:
+        members = [by_key[k] for k in group.get("keys", []) if k in by_key and k not in excluded]
+        n = group.get("count")
+        if not n or len(members) <= n:
+            continue
+        members.sort(key=lambda r: (-r.max_score, r.position))
+        excluded.update(r.key for r in members[n:])
+    return sum((r.max_score for r in counted if r.key not in excluded), Fraction(0))
 
 
 def _apply_best_of(rows: list[Row], groups: list[dict]) -> None:

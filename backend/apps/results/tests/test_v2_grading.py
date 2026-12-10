@@ -605,6 +605,21 @@ def test_best_of_counts_only_the_best_n_scores(admin, clk):
     assert t == {"p": "-2", "q": "-1", "r": "8"}
 
 
+def test_limit_mode_caps_the_maximum_like_the_catalogue(admin, clk):
+    """"Answer at most N" (mode limit) must not inflate the denominator with questions nobody may answer."""
+    built = individual(admin, clk, n=3, publish=False)
+    node = built.exam.nodes.get(parent__isnull=True)
+    node.settings = {"response_limit": {"count": 2, "mode": "limit"}}
+    node.save()
+    exam_services.publish(built.exam.id, admin)
+    take(student("p"), built, {0: "b", 1: "b"})
+    attempt = Attempt.objects.get(user__username="p")
+    from apps.attempts.delivery import attempt_max_score
+
+    assert totals(built) == {"p": ("8", "8.0000")}
+    assert attempt_max_score(attempt) == 8
+
+
 def test_best_of_in_student_result_aggregates(admin, clk):
     built = best_of_exam(admin, clk)
     c = take(student("p"), built, {0: "b", 1: "a", 2: "a"})

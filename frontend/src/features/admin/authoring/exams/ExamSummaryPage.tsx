@@ -203,6 +203,7 @@ function PublishBar({ exam, data, hasAttempts, canPublish, busy, onAct }: {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link className="btn no-underline" to={`/admin/exams/${exam.id}/preview`}>Preview as a student</Link>
+          <a className="btn no-underline" href={`/api/admin/imports/export/${exam.id}`} download title="Download the paper as a Paperline ZIP archive (questions, solutions, images, grading presets)">Export ZIP</a>
           {exam.status === 'published' && !hasAttempts && <button type="button" className="btn" disabled={busy} onClick={() => onAct('unpublish')}>Withdraw to draft</button>}
           {exam.status !== 'closed' && (
             <button type="button" className="btn btn-primary" disabled={!canPublish || busy} aria-describedby="publish-why" onClick={() => onAct('publish')}>
