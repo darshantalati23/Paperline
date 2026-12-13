@@ -1,25 +1,83 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { ApiError, errorMessage } from '@/lib/api';
-import { TextField, Wordmark } from '@/components/ui';
+import { Field, TextField, Wordmark } from '@/components/ui';
 import { homePathFor, useAuth } from './AuthContext';
+import './auth.css';
 
 /** Only follow `next` to an internal path (prevents open redirects). */
 function safeNext(next: string | null): string | null {
   return next && next.startsWith('/') && !next.startsWith('//') ? next : null;
 }
 
-function AuthFrame({ title, children }: { title: string; children: React.ReactNode }) {
+/** Heights (in a 1200x800 canvas) of the animated ruled lines. */
+const LINES = [90, 200, 310, 420, 530, 640, 740];
+
+function PaperLines() {
   return (
-    <div className="min-h-screen flex flex-col items-center px-4 pt-[12vh] pb-10">
-      <div className="text-forest mb-6">
-        <Wordmark />
+    <svg className="auth-lines" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      {LINES.map((y, i) => {
+        const bend = i % 2 ? -60 : 60;
+        const d = `M-20 ${y} C 280 ${y - bend}, 480 ${y + bend}, 700 ${y} S 1040 ${y - bend}, 1220 ${y}`;
+        return (
+          <g key={y}>
+            <path className="auth-rule" d={d} pathLength={100} style={{ animationDelay: `${i * 0.15}s` }} />
+            <path className="auth-ink" d={d} pathLength={100} style={{ animationDelay: `${-i * 2.3}s` }} />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function AuthFrame({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="relative min-h-screen overflow-hidden flex flex-col items-center px-4 pt-[10vh] pb-10">
+      <PaperLines />
+      <div className="auth-logo relative text-forest mb-7">
+        <Wordmark large />
       </div>
-      <div className="panel w-full max-w-[380px] p-6">
+      <div className="auth-card panel relative w-full max-w-[380px] p-6">
         <h1 className="text-xl mb-4">{title}</h1>
         {children}
       </div>
     </div>
+  );
+}
+
+/** Password input with an eye button that shows or hides what was typed. */
+function PasswordField({ label, error, ...rest }: { label: string; error?: string } & InputHTMLAttributes<HTMLInputElement>) {
+  const [shown, setShown] = useState(false);
+  return (
+    <Field label={label} error={error}>
+      {({ id, describedBy, invalid }) => (
+        <div className="relative">
+          <input
+            id={id}
+            className="input !pr-10"
+            aria-describedby={describedBy}
+            aria-invalid={invalid || undefined}
+            type={shown ? 'text' : 'password'}
+            autoCapitalize="none"
+            spellCheck={false}
+            {...rest}
+          />
+          <button
+            type="button"
+            className="absolute inset-y-0 right-0 w-10 flex items-center justify-center cursor-pointer text-mute hover:text-forest"
+            aria-label={shown ? 'Hide password' : 'Show password'}
+            aria-controls={id}
+            onClick={() => setShown((s) => !s)}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+              <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" />
+              <circle cx="12" cy="12" r="3" />
+              {shown && <path d="M4 4l16 16" />}
+            </svg>
+          </button>
+        </div>
+      )}
+    </Field>
   );
 }
 
@@ -60,9 +118,8 @@ export function LoginPage() {
           onChange={(e) => setEmail(e.target.value)}
           required
         />
-        <TextField
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
@@ -134,18 +191,16 @@ export function RegisterPage() {
           required
         />
         <TextField label="Full name" autoComplete="name" value={form.display_name} onChange={set('display_name')} />
-        <TextField
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="new-password"
           value={form.password}
           onChange={set('password')}
           error={errors.password}
           required
         />
-        <TextField
+        <PasswordField
           label="Confirm password"
-          type="password"
           autoComplete="new-password"
           value={form.confirm}
           onChange={set('confirm')}

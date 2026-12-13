@@ -121,3 +121,11 @@ Module notes: `docs/v2/*.md`. Nothing has been pushed, merged or deployed.
 | Proxy simulation (Caddy HTTPS → app) | 29/29 (`docs/v2/platform.md`) |
 | `pip-audit` | no known vulnerabilities |
 | `npm audit` | vitest (dev-only) moderate; katex low-risk — triaged in `docs/v2/security-audit.md` |
+
+## 2026-12-13: sign-in page refresh
+
+* Sign-in and register pages: animated ruled lines behind the card (CSS + inline SVG,
+  `features/auth/auth.css`, still when the system asks for reduced motion), a larger
+  wordmark, and a show/hide button on every password field. No CSP or API change.
+* Checked: type-check, 111 unit tests, production build, and the sign-in page in a
+  browser at desktop and phone widths (no backend running). Playwright was not run.

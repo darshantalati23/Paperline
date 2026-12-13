@@ -5,18 +5,18 @@
 
 import { useId, type ReactNode, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 
-/** `compact` hides the name entirely; `collapseOnMobile` hides it only below 640 px. */
-export function Wordmark({ compact = false, collapseOnMobile = false }: { compact?: boolean; collapseOnMobile?: boolean }) {
+/** `compact` hides the name entirely; `collapseOnMobile` hides it only below 640 px; `large` is the sign-in size. */
+export function Wordmark({ compact = false, collapseOnMobile = false, large = false }: { compact?: boolean; collapseOnMobile?: boolean; large?: boolean }) {
   // A plain sheet with ruled lines and a folded corner: document-inspired, quiet.
   return (
-    <span className="inline-flex items-center gap-2 select-none" aria-label="Paperline">
-      <svg width="18" height="20" viewBox="0 0 18 20" aria-hidden="true">
-        <path d="M1.5 1.5h10l5 5v12h-15z" fill="#FBFAF7" stroke="currentColor" strokeWidth="1.2" />
-        <path d="M11.5 1.5v5h5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-        <path d="M4.5 9.5h9M4.5 12.5h9M4.5 15.5h6" stroke="currentColor" strokeWidth="1.1" />
+    <span className={`inline-flex items-center select-none ${large ? 'gap-3' : 'gap-2'}`} aria-label="Paperline">
+      <svg width={large ? 45 : 18} height={large ? 50 : 20} viewBox="0 0 18 20" aria-hidden="true">
+        <path pathLength={100} d="M1.5 1.5h10l5 5v12h-15z" fill="#FBFAF7" stroke="currentColor" strokeWidth="1.2" />
+        <path pathLength={100} d="M11.5 1.5v5h5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <path pathLength={100} d="M4.5 9.5h9M4.5 12.5h9M4.5 15.5h6" stroke="currentColor" strokeWidth="1.1" />
       </svg>
       {!compact && (
-        <span className={`text-[15px] font-semibold tracking-[0.01em] ${collapseOnMobile ? 'hidden sm:inline' : ''}`}>
+        <span className={`${large ? 'text-[40px] leading-none' : 'text-[15px]'} font-semibold tracking-[0.01em] ${collapseOnMobile ? 'hidden sm:inline' : ''}`}>
           Paperline
         </span>
       )}
