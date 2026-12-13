@@ -334,12 +334,12 @@ export async function expectApiError(promise: Promise<unknown>, status: number, 
 /** New browser context signed in as the administrator. */
 export async function adminPage(browser: Browser, viewport = { width: 1440, height: 900 }): Promise<Page> {
   const page = await (await browser.newContext({ viewport })).newPage();
-  await login(page, 'admin@paperline.com', '1234');
+  await login(page, 'admin@paperline.com', 'abc@1234');
   return page;
 }
 
 /** New browser context signed in as the given account. */
-export async function userPage(browser: Browser, email: string, password = '1234', viewport = { width: 1440, height: 900 }): Promise<Page> {
+export async function userPage(browser: Browser, email: string, password = 'abc@1234', viewport = { width: 1440, height: 900 }): Promise<Page> {
   const page = await (await browser.newContext({ viewport })).newPage();
   await login(page, email, password);
   return page;

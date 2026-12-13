@@ -15,7 +15,7 @@ Integrity (cheating-deterrence) features are described in `docs/INTEGRITY.md`.
   normalisation got a `+<id>` suffix (migration `accounts/0002`).
 * Registration is for students only (the role is never read from the request)
   and applies the full Django password validators. The published local demo
-  password `1234` is set with `set_password` by `seed_demo` only; registration
+  password `abc@1234` is set with `set_password` by `seed_demo` only; registration
   rejects it.
 * **Login throttle**: after 10 failed sign-ins in 15 minutes for the same
   (client IP, email), further attempts answer `429 too_many_attempts` *before*

@@ -8,7 +8,7 @@ think times, send heartbeats, then submit. Records per-endpoint latency
 percentiles and errors. Standard library only.
 
     python tools/loadtest/paperline_load.py --base http://127.0.0.1:8010 \
-        --admin-email admin@paperline.com --admin-password 1234 --students 25
+        --admin-email admin@paperline.com --admin-password abc@1234 --students 25
 
 Run it only against a local or explicitly authorised environment. It creates
 throw-away student accounts (`load-<run>-<n>@example.com`) and one exam.

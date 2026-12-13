@@ -66,13 +66,13 @@ it refuses when `DEBUG` is off unless `--allow-production` *and* the profile are
 
 | Role | Email | Password |
 |---|---|---|
-| Administrator | `admin@paperline.com` | `1234` |
-| Student A | `a@paperline.com` | `1234` |
-| Student B | `b@paperline.com` | `1234` |
-| Student C | `c@paperline.com` | `1234` |
+| Administrator | `admin@paperline.com` | `abc@1234` |
+| Student A | `a@paperline.com` | `abc@1234` |
+| Student B | `b@paperline.com` | `abc@1234` |
+| Student C | `c@paperline.com` | `abc@1234` |
 
-`1234` is set directly for these local accounts only; public registration and the
-password validators are unchanged (registering with `1234` is rejected). Accounts from
+`abc@1234` is set directly for these local accounts only; public registration and the
+password validators are unchanged (registering still applies the normal validators). Accounts from
 earlier versions (`setter`, `asha`, `rohan`) are migrated in place to `admin@`, `a@` and
 `b@`, keeping their attempts.
 

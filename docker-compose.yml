@@ -4,7 +4,7 @@
 #   docker compose up -d db            -> only PostgreSQL (host port 5444) for local development
 #
 # The app container runs migrations and seeds the demonstration data on start
-# (SEED_DEMO=1, profile local-demo: admin@/a@/b@/c@paperline.com, password 1234).
+# (SEED_DEMO=1, profile local-demo: admin@/a@/b@/c@paperline.com, password abc@1234).
 # Ports bind to 127.0.0.1 only, so the stack is never exposed to the network.
 # Never enable SEED_DEMO on a public deployment.
 

@@ -19,10 +19,10 @@ export const E2E_ENV: Record<string, string> = {
   DB_CONN_MAX_AGE: '0',
 };
 
-/** Demonstration accounts created by `manage.py seed_demo --profile local-demo` (password 1234). */
-export const ADMIN = { email: 'admin@paperline.com', password: '1234', name: 'Demo Administrator' };
+/** Demonstration accounts created by `manage.py seed_demo --profile local-demo` (password abc@1234). */
+export const ADMIN = { email: 'admin@paperline.com', password: 'abc@1234', name: 'Demo Administrator' };
 export const STUDENTS = [
-  { email: 'a@paperline.com', password: '1234', name: 'Student A' },
-  { email: 'b@paperline.com', password: '1234', name: 'Student B' },
-  { email: 'c@paperline.com', password: '1234', name: 'Student C' },
+  { email: 'a@paperline.com', password: 'abc@1234', name: 'Student A' },
+  { email: 'b@paperline.com', password: 'abc@1234', name: 'Student B' },
+  { email: 'c@paperline.com', password: 'abc@1234', name: 'Student C' },
 ];

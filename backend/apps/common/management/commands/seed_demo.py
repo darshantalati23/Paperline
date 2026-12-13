@@ -4,7 +4,7 @@ Local demonstration data.
     python manage.py seed_demo --profile local-demo      (or PAPERLINE_DEMO_PROFILE=local-demo)
 
 Creates/updates (idempotently) one administrator and three students with the
-*published* demonstration password ``1234`` (set directly with
+*published* demonstration password ``abc@1234`` (set directly with
 ``set_password``; password validators and public registration are unchanged),
 plus demonstration examinations (``apps/common/demo.py``):
 
@@ -31,7 +31,7 @@ from django.core.management.base import BaseCommand, CommandError
 from apps.accounts.models import Role, User
 
 LOCAL_PROFILE = "local-demo"
-DEMO_PASSWORD = "1234"
+DEMO_PASSWORD = "abc@1234"
 
 DEMO_USERS = [
     ("admin@paperline.com", "Demo Administrator", Role.ADMIN),

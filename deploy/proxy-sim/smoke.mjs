@@ -15,10 +15,10 @@
  * Exits non-zero on the first failed group of checks. Passwords are never printed.
  */
 const BASE = (process.env.SMOKE_BASE_URL ?? 'https://localhost:8443').replace(/\/$/, '');
-const ADMIN = { email: process.env.SMOKE_EMAIL ?? 'admin@paperline.com', password: process.env.SMOKE_PASSWORD ?? '1234' };
+const ADMIN = { email: process.env.SMOKE_EMAIL ?? 'admin@paperline.com', password: process.env.SMOKE_PASSWORD ?? 'abc@1234' };
 const STUDENT = {
   email: process.env.SMOKE_STUDENT_EMAIL ?? 'a@paperline.com',
-  password: process.env.SMOKE_STUDENT_PASSWORD ?? '1234',
+  password: process.env.SMOKE_STUDENT_PASSWORD ?? 'abc@1234',
 };
 if (process.env.SMOKE_INSECURE === '1' && new URL(BASE).hostname === 'localhost') {
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';

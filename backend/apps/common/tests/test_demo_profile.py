@@ -26,7 +26,7 @@ def test_profile_creates_the_four_accounts_with_password_1234():
     assert users["admin@paperline.com"].role == Role.ADMIN and users["admin@paperline.com"].is_staff
     assert users["admin@paperline.com"].display_name == "Demo Administrator"
     assert [users[e].display_name for e in EMAILS[1:]] == ["Student A", "Student B", "Student C"]
-    assert all(u.check_password("1234") for u in users.values())
+    assert all(u.check_password("abc@1234") for u in users.values())
     assert all(users[e].role == Role.STUDENT for e in EMAILS[1:])
 
 
@@ -38,7 +38,7 @@ def test_idempotent_and_repairs_changed_passwords():
     u.save()
     call_command("seed_demo", "--profile", "local-demo", "--accounts-only")
     assert User.objects.filter(email__in=EMAILS).count() == 4
-    assert User.objects.get(email="a@paperline.com").check_password("1234")
+    assert User.objects.get(email="a@paperline.com").check_password("abc@1234")
 
 
 def test_validators_and_registration_are_not_weakened():
@@ -89,7 +89,7 @@ def test_legacy_demo_users_are_migrated_in_place_keeping_their_ids():
     for username, email in [("setter", "admin@paperline.com"), ("asha", "a@paperline.com"),
                             ("rohan", "b@paperline.com")]:
         user = User.objects.get(pk=legacy[username].pk)
-        assert user.email == email and user.check_password("1234")
+        assert user.email == email and user.check_password("abc@1234")
         assert not User.objects.filter(username=username).exists()
     assert User.objects.get(pk=legacy["setter"].pk).role == Role.ADMIN
     assert User.objects.filter(email__in=EMAILS).count() == 4

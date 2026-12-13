@@ -22,7 +22,7 @@ docker compose up --build
 
 * App: http://localhost:8010. Migrations run on start; `SEED_DEMO=1` plus
   `PAPERLINE_DEMO_PROFILE=local-demo` create `admin@paperline.com`,
-  `a@`, `b@`, `c@paperline.com`, all with password `1234` (local only).
+  `a@`, `b@`, `c@paperline.com`, all with password `abc@1234` (local only).
 * PostgreSQL: `127.0.0.1:5444` (user `paperline`, local-only password). Both
   ports bind to loopback only.
 
