@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { PrintHeader } from '@/components/PrintHeader';
 import { ErrorNotice, Loading } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { formatDateTime, formatTime, userTimeZone } from '@/lib/format';
@@ -57,7 +58,8 @@ export function ReceiptPage() {
   return (
     <article className="stu-doc stu-receipt" aria-labelledby="receipt-h">
       <p className="mb-2 text-sm stu-noprint"><Link to="/exams">Back to examinations</Link></p>
-      <p className="eyebrow">Submission receipt</p>
+      <PrintHeader report="Submission receipt" />
+      <p className="eyebrow stu-noprint">Submission receipt</p>
       <h1 id="receipt-h" className="mt-1">{r.exam_title}</h1>
       <p className="mt-1 text-soft">Your attempt has been submitted and recorded. Keep this receipt as proof of submission.</p>
 

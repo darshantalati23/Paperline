@@ -95,7 +95,7 @@ export function QuestionCard({
       )}
 
       <dl className="stu-q-meta tabular">
-        {hasScore && <div><dt>Awarded</dt><dd>{formatScore(q.score!.exact)} of {formatScore(q.max_score!.exact)}</dd></div>}
+        {hasScore && <div className="stu-noprint"><dt>Awarded</dt><dd>{formatScore(q.score!.exact)} of {formatScore(q.max_score!.exact)}</dd></div>}
         {q.topics.length > 0 && <div><dt>Topics</dt><dd>{q.topics.join(', ')}</dd></div>}
         {q.difficulty && <div><dt>Difficulty</dt><dd>{q.difficulty}</dd></div>}
       </dl>
@@ -129,7 +129,7 @@ function TimeLine({ q, a, classLabels }: { q: ReviewQuestion; a?: AnalyticsQuest
   if (!a) {
     return q.time_spent_seconds != null ? (
       <p className="stu-q-time tabular">
-        Viewing time: {q.time_spent_seconds > 0 ? seconds(q.time_spent_seconds) : 'none recorded'}. <span className="text-mute">Viewing time is not solving time.</span>
+        Viewing time: {q.time_spent_seconds > 0 ? seconds(q.time_spent_seconds) : 'none recorded'}. <span className="text-mute stu-noprint">Viewing time is not solving time.</span>
       </p>
     ) : null;
   }
@@ -141,7 +141,7 @@ function TimeLine({ q, a, classLabels }: { q: ReviewQuestion; a?: AnalyticsQuest
       {a.time_reference && <span> · expected {seconds(a.time_reference.seconds)} ({referenceLabel(a.time_reference.source)})</span>}
       <span> · {label}</span>
       {a.time_intensive && <span> · took much longer than expected</span>}
-      <span className="text-mute"> Viewing time is not solving time.</span>
+      <span className="text-mute stu-noprint"> Viewing time is not solving time.</span>
     </p>
   );
 }

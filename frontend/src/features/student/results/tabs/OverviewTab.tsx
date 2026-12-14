@@ -154,7 +154,7 @@ function RankBlock({ result }: { result: AttemptResult }) {
           The figures above show where this attempt would fall among the ranked ones.
         </Notice>
       )}
-      <p className="mt-2 text-sm"><Link to={`/results/${result.attempt.id}/compare`}>Compare with the cohort</Link></p>
+      <p className="mt-2 text-sm stu-noprint"><Link to={`/results/${result.attempt.id}/compare`}>Compare with the cohort</Link></p>
     </section>
   );
 }

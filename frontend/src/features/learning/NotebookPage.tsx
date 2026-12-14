@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Markdown } from '@/components/Markdown';
+import { PrintHeader } from '@/components/PrintHeader';
 import { EmptyState, ErrorNotice, Loading, PageHeader } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/api';
-import { formatDate, formatDuration, formatScore, pluralize } from '@/lib/format';
+import { formatDuration, formatScore, pluralize } from '@/lib/format';
 import { useLoad } from '@/features/student/hooks';
 import { learningApi, REASON_LABEL, CLASS_LABEL, type NotebookEntry, type EntryReason } from './api';
 import { LearnNav, Passage, entryResponse } from './common';
@@ -209,6 +210,7 @@ export function NotebookPage() {
 
   return (
     <div className="lrn-page">
+      <PrintHeader report="Revision notes" />
       <PageHeader
         title="Mistake notebook"
         description="Questions you missed in released attempts, kept for revision."
@@ -222,7 +224,6 @@ export function NotebookPage() {
         }
       />
       <LearnNav />
-      <p className="print-only">Mistake notebook · printed {formatDate(new Date().toISOString())}</p>
       <div role="status" aria-live="polite" className="lrn-sync">
         {syncMsg && <div className={`notice ${syncMsg.ok ? 'notice-success' : 'notice-danger'}`}>{syncMsg.text}</div>}
       </div>

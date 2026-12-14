@@ -1,4 +1,5 @@
 import { Link, Navigate, useParams } from 'react-router';
+import { PrintHeader } from '@/components/PrintHeader';
 import { ErrorNotice, Loading } from '@/components/ui';
 import { formatDateTime } from '@/lib/format';
 import { studentApi, type AttemptResult } from '../api';
@@ -78,6 +79,7 @@ export function ResultPage() {
   const availability = tabAvailability(result.visible);
   return (
     <div className="stu-result">
+      <PrintHeader report="Result report" />
       <p className="mb-2 text-sm stu-noprint"><Link to="/results">All results</Link> · <Link to="/history">Performance history</Link></p>
       <header className="stu-result-head">
         <div className="min-w-0">
@@ -86,7 +88,7 @@ export function ResultPage() {
             {a.number != null && <>Attempt {a.number} · </>}Submitted {formatDateTime(a.submitted_at)} · {submitReason(a.submit_reason)}
             {result.grade_revision && result.grade_revision.number > 1 && <> · Grade revision {result.grade_revision.number}</>}
           </p>
-          <p className="stu-print-only text-sm">Printed {formatDateTime(new Date().toISOString())}. Marks are exact; viewing time is not solving time.</p>
+          <p className="stu-print-only text-sm">Marks are exact; viewing time is not solving time.</p>
         </div>
         <div className="flex flex-wrap gap-2 stu-noprint">
           <button type="button" className="btn" onClick={() => window.print()}>Print report</button>

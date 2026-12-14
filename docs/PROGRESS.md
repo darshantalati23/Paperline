@@ -129,3 +129,14 @@ Module notes: `docs/v2/*.md`. Nothing has been pushed, merged or deployed.
   wordmark, and a show/hide button on every password field. No CSP or API change.
 * Checked: type-check, 111 unit tests, production build, and the sign-in page in a
   browser at desktop and phone widths (no backend running). Playwright was not run.
+
+## 2026-12-14: printed reports
+
+* The solutions report no longer starts a new page for every question. Questions flow as
+  boxed cards that are not cut across pages.
+* One print type scale for all reports (`styles/base.css`), a letterhead with candidate and
+  print date (`components/PrintHeader.tsx`), compact tables and notebook entries, and charts
+  that scale to the paper instead of making Chrome shrink the whole document.
+* Checked by rendering A4 PDFs in headless Edge from made-up API data (not a live backend):
+  16-question solutions report 15 -> 7 pages, 8-entry notebook 4 -> 3, time report 3 pages
+  with full-size text. Type-check, 111 unit tests and the build pass. Playwright was not run.

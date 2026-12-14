@@ -63,15 +63,13 @@
 
 /* --- Print: result report and solutions report -------------------------------------------- */
 @media print {
-  @page { margin: 16mm 14mm; }
   html, body { background: #fff !important; color: #000 !important; }
-  body { font-size: 11pt; }
   .app-nav, .stu-noprint, .stu-tabs, .stu-review-aside, .btn, .stu-filters { display: none !important; }
   .app-main { max-width: none; padding: 0; }
   .stu-result, .stu-page, .stu-doc { max-width: none; }
   .stu-print-only { display: block; }
   .stu-print-tab { margin: 14px 0 4px; font-size: 14pt; }
-  .stu-result-head { border-bottom: 2px solid #000; }
+  .stu-result-head { border-bottom: 1px solid #999; padding-bottom: 6px; }
   .stu-review { display: block; }
   .stu-review-main { max-width: none; }
   a { color: #000; text-decoration: none; }
@@ -83,8 +81,28 @@
   .table tr, .stu-rec, .stu-stat { break-inside: avoid; }
   .stu-block { break-inside: auto; margin-top: 16px; }
   .stu-block > h2, .stu-sec-head { break-after: avoid; }
-  .stu-q { break-inside: avoid-page; page-break-before: always; padding: 0 0 12px; border-bottom: 0; }
-  .stu-q-wrap:first-of-type .stu-q, .stu-sec-head + .stu-q { page-break-before: auto; }
+  /* Questions flow down the page as boxed cards; a card moves to the next page only if it would be cut. */
+  .stu-q { break-inside: avoid-page; margin-top: 8px; padding: 6px 10px 8px; border: 1px solid #999; border-radius: 4px; }
+  .stu-q-head { padding-bottom: 3px; border-bottom: 1px solid #ccc; }
+  .stu-q-type { margin: 2px 0 4px; }
+  .stu-exam, .stu-exam-text { line-height: 1.4; }
+  .stu-answers { margin-top: 6px; gap: 8px; }
+  .stu-answer-box { padding: 4px 8px; }
+  .stu-q-meta, .stu-q-time, .stu-explain { margin-top: 4px; }
+  .stu-solution { margin-top: 6px; padding: 3px 10px; }
+  .stu-passage { margin-bottom: 6px; padding: 4px 10px; }
+  .stu-sec-head { margin: 10px 0 0; }
+  .stu-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); break-inside: avoid; break-before: avoid; }
+  .stu-stat { padding: 5px 8px 5px 0; }
+  .stu-defn-cell { min-width: 0; }
+  .stu-score { margin-bottom: 6px; }
+  /* Charts are sized on screen. Scale them to the paper, or Chrome shrinks every page to fit the widest one. */
+  .stu-figure { break-inside: avoid; }
+  .stu-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .stu-chart { overflow: hidden; }
+  /* Absolute widths: Recharts nests the SVG in a zero-width box, so a percentage would hide the chart. */
+  .stu-chart .recharts-wrapper > svg.recharts-surface { max-width: 184mm !important; height: auto !important; }
+  .stu-charts .recharts-wrapper > svg.recharts-surface { max-width: 90mm !important; }
   .stu-class, .tag, .stu-nav-item { border: 1px solid #000 !important; background: #fff !important; color: #000 !important; }
   .stu-solution { border-left: 3px solid #000; }
   .stu-timeline-block { background: #333 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }

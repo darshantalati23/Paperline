@@ -102,5 +102,12 @@
   .lrn-page { max-width: none; }
   .lrn-layout { display: block; }
   .lrn-entry { break-inside: avoid-page; }
-  .lrn-detail { border-left-color: #999; }
+  .lrn-detail { margin: 4px 0; padding: 0 0 0 10px; border-left-color: #999; }
+  .lrn-entry-meta { padding-left: 0; }
+  .lrn-chev { display: none; }
+  .lrn-answers { margin: 4px 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 16px; }
+  .lrn-answers div { grid-template-columns: max-content minmax(0, 1fr); gap: 8px; }
+  .lrn-detail > .lrn-label { display: none; }
+  .lrn-solution { margin-top: 4px; padding-top: 2px; }
+  .lrn-passage { padding: 4px 8px; margin-bottom: 4px; }
 }

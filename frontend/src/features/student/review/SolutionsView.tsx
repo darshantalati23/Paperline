@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import { PrintHeader } from '@/components/PrintHeader';
 import { EmptyState, ErrorNotice, Loading } from '@/components/ui';
 import type { Appeal } from '../analyticsTypes';
 import { analyticsApi, studentApi, type Review } from '../api';
 import { useLoad } from '../hooks';
 import { NotReleased, PendingReviewNotice } from '../results/common';
 import { SOLUTION_FILTERS, filterAvailable, matchesFilter, toSubject, type SolutionFilter } from '../results/derive';
+import { CLASSIFICATION_LABEL } from '../labels';
 import { FilterBar, Navigator, type NavItem } from './Navigator';
 import { QuestionCard } from './QuestionCard';
 
@@ -100,12 +102,21 @@ export function SolutionsView({ attemptId, standalone = false }: { attemptId: st
       </aside>
 
       <div className="stu-review-main">
+        {standalone && <PrintHeader report="Solutions report" />}
         <header className="mb-4">
           {standalone && <p className="eyebrow">Solutions</p>}
           {standalone && <h1>{data.attempt.exam_title}</h1>}
           <p className="mt-1 text-sm text-soft" role="status" aria-live="polite">
             Showing {shown.length} of {data.questions.length} questions.
             {filter !== 'all' && ' Filter: ' + SOLUTION_FILTERS.find((f) => f.id === filter)?.label + '.'}
+          </p>
+          <p className="stu-print-only mt-1 text-sm">
+            {Object.entries(CLASSIFICATION_LABEL)
+              .map(([id, label]) => ({ label, n: items.filter((i) => i.classification === id && visible.has(i.key)).length }))
+              .filter((c) => c.n > 0)
+              .map((c) => `${c.label}: ${c.n}`)
+              .join(' · ')}
+            {standalone && ' · Viewing time is not solving time.'}
           </p>
           {hidden.length > 0 && (
             <p className="mt-1 text-sm text-soft">Not released yet: {hidden.join('; ')}.</p>
